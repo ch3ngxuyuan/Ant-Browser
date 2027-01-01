@@ -1468,6 +1468,11 @@ export namespace backend {
 	    error: string;
 	    ip: string;
 	    fraudScore: number;
+	    purityScore?: number;
+	    ipType?: string;
+	    ipTypeLabel?: string;
+	    usageLabel?: string;
+	    heuristic?: boolean;
 	    isResidential: boolean;
 	    isBroadcast: boolean;
 	    country: string;
@@ -1489,6 +1494,11 @@ export namespace backend {
 	        this.error = source["error"];
 	        this.ip = source["ip"];
 	        this.fraudScore = source["fraudScore"];
+	        this.purityScore = source["purityScore"];
+	        this.ipType = source["ipType"];
+	        this.ipTypeLabel = source["ipTypeLabel"];
+	        this.usageLabel = source["usageLabel"];
+	        this.heuristic = source["heuristic"];
 	        this.isResidential = source["isResidential"];
 	        this.isBroadcast = source["isBroadcast"];
 	        this.country = source["country"];
@@ -1720,6 +1730,11 @@ export namespace backend {
 	    error: string;
 	    fingerprint: string;
 	    testedAt: string;
+	    exitIp?: string;
+	    exitCountry?: string;
+	    exitRegion?: string;
+	    exitCity?: string;
+	    exitOrg?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProxyTestResult(source);
@@ -1734,6 +1749,11 @@ export namespace backend {
 	        this.error = source["error"];
 	        this.fingerprint = source["fingerprint"];
 	        this.testedAt = source["testedAt"];
+	        this.exitIp = source["exitIp"];
+	        this.exitCountry = source["exitCountry"];
+	        this.exitRegion = source["exitRegion"];
+	        this.exitCity = source["exitCity"];
+	        this.exitOrg = source["exitOrg"];
 	    }
 	}
 	export class ProxyValidationResult {
