@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"net"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -9,6 +11,7 @@ import (
 const (
 	DefaultLaunchServerPort         = 19876
 	DefaultLaunchServerAPIKeyHeader = "X-Ant-Api-Key"
+	DefaultLaunchServerListenHost   = "127.0.0.1"
 	DefaultAutomationInstallPolicy  = "on_demand"
 	DefaultAutomationNodeSource     = "auto"
 	DefaultAutomationNodeVersion    = "22.15.1"
@@ -25,6 +28,31 @@ const (
 type LaunchServerConfig struct {
 	Port int                    `yaml:"port"`
 	Auth LaunchServerAuthConfig `yaml:"auth"`
+	// ListenHost 监听地址；默认 127.0.0.1 仅本机访问，可配 0.0.0.0 开放局域网。
+	ListenHost string `yaml:"listen_host,omitempty" json:"listenHost,omitempty"`
+}
+
+// NormalizeLaunchServerListenHost 校验并规范化 LaunchServer 监听地址。
+func NormalizeLaunchServerListenHost(value string) (string, error) {
+	host := strings.TrimSpace(value)
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return DefaultLaunchServerListenHost, nil
+	}
+	host = strings.Trim(host, "[]")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return "", fmt.Errorf("监听地址必须是 IP 地址（如 127.0.0.1 或 0.0.0.0）")
+	}
+	return ip.String(), nil
+}
+
+// LaunchServerListenHost 返回规范化后的监听地址，非法值回退默认 127.0.0.1。
+func LaunchServerListenHost(value string) string {
+	host, err := NormalizeLaunchServerListenHost(value)
+	if err != nil {
+		return DefaultLaunchServerListenHost
+	}
+	return host
 }
 
 type LaunchServerAuthConfig struct {
@@ -61,6 +89,38 @@ func (c ProxySourceRefreshConfig) IsEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
 }
 
+// UpdateConfig 应用更新检查与安装。
+type UpdateConfig struct {
+	Enabled            *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	AutoCheck          *bool  `yaml:"auto_check,omitempty" json:"autoCheck,omitempty"`
+	CheckIntervalHours int    `yaml:"check_interval_hours,omitempty" json:"checkIntervalHours,omitempty"`
+	Repo               string `yaml:"repo,omitempty" json:"repo,omitempty"`
+	Proxy              string `yaml:"proxy,omitempty" json:"proxy,omitempty"`
+	VerifyChecksum     *bool  `yaml:"verify_checksum,omitempty" json:"verifyChecksum,omitempty"`
+}
+
+// IsEnabled 未显式配置时默认开启更新检查。
+func (c UpdateConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+// ShouldAutoCheck 未显式配置时默认开启自动检查。
+func (c UpdateConfig) ShouldAutoCheck() bool {
+	return c.AutoCheck == nil || *c.AutoCheck
+}
+
+// VerifySHA256 未显式配置时默认校验下载包。
+func (c UpdateConfig) VerifySHA256() bool {
+	return c.VerifyChecksum == nil || *c.VerifyChecksum
+}
+
+func (c UpdateConfig) IntervalHours() int {
+	if c.CheckIntervalHours <= 0 {
+		return 24
+	}
+	return c.CheckIntervalHours
+}
+
 // Config 应用配置
 type Config struct {
 	Database           DatabaseConfig           `yaml:"database"`
@@ -73,6 +133,7 @@ type Config struct {
 	LaunchServer       LaunchServerConfig       `yaml:"launch_server"`
 	Automation         AutomationConfig         `yaml:"automation"`
 	Backup             BackupConfig             `yaml:"backup"`
+	Update             UpdateConfig             `yaml:"update,omitempty"`
 }
 
 // SourceAlignPair 一次对齐明细：旧节点名 → 新节点名及匹配方式。
@@ -108,6 +169,15 @@ type ProxyCheckConfig struct {
 	RuntimeFailoverEnabled           *bool `yaml:"runtime_failover_enabled,omitempty" json:"runtimeFailoverEnabled,omitempty"`
 	RuntimeFailoverCooldownMinutes   int   `yaml:"runtime_failover_cooldown_minutes" json:"runtimeFailoverCooldownMinutes"`
 	RuntimeFailoverMaxAttempts       int   `yaml:"runtime_failover_max_attempts" json:"runtimeFailoverMaxAttempts"`
+
+	// 后台自动探测：定时测速与虚拟分组健康探测，会持续消耗代理流量。
+	// 默认开启以保留自动故障切换；关闭后不启动后台调度，仅保留手动测速与 IP 健康检测。
+	BackgroundAutoProbeEnabled *bool `yaml:"background_auto_probe_enabled,omitempty" json:"backgroundAutoProbeEnabled,omitempty"`
+}
+
+// IsBackgroundAutoProbeEnabled 未显式配置时默认开启（保留自动故障切换）。
+func (c ProxyCheckConfig) IsBackgroundAutoProbeEnabled() bool {
+	return c.BackgroundAutoProbeEnabled == nil || *c.BackgroundAutoProbeEnabled
 }
 
 // IsVirtualGroupHealthEnabled 未显式配置时默认开启。
@@ -269,12 +339,23 @@ type BrowserConfig struct {
 	CoreRoot             string                         `yaml:"core_root,omitempty"`
 	DefaultCoreId        string                         `yaml:"default_core_id,omitempty"`
 	DefaultConnectorType string                         `yaml:"default_connector_type,omitempty"`
+	// BridgeCustomDNS 全局自定义桥接 DNS：非空时覆盖节点/订阅 DNS，
+	// 支持每行一个地址或整段 Clash dns: YAML；留空则使用节点自带的订阅 DNS。
+	BridgeCustomDNS string `yaml:"bridge_custom_dns,omitempty" json:"bridgeCustomDns,omitempty"`
 	// ProxyWorkdirRetentionDays 代理内核工作目录保留天数；<=0 使用默认值 3。
 	ProxyWorkdirRetentionDays int                  `yaml:"proxy_workdir_retention_days,omitempty"`
 	Environments              []BrowserEnvironment `yaml:"environments,omitempty"`
 	// ProxySourceIgnoredNames 按 sourceId 记录订阅刷新时要跳过的节点名（导入预览里被用户取消勾选的节点）。
 	// 之前只存在前端 localStorage，后端定时刷新无法感知，导致被忽略节点反复“复活”。
 	ProxySourceIgnoredNames map[string][]string `yaml:"proxy_source_ignored_names,omitempty" json:"proxySourceIgnoredNames,omitempty"`
+}
+
+// BridgeCustomDNSValue 返回全局自定义桥接 DNS；未配置时返回空串（回退节点/订阅 DNS）。
+func BridgeCustomDNSValue(cfg *Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Browser.BridgeCustomDNS)
 }
 
 type BrowserCore struct {
@@ -328,9 +409,11 @@ type BrowserProxyVirtualGroup struct {
 	PreferredProxyId string   `yaml:"preferred_proxy_id,omitempty" json:"preferredProxyId,omitempty"`
 	MemberProxyIds   []string `yaml:"member_proxy_ids,omitempty" json:"memberProxyIds,omitempty"`
 	MemberGroupNames []string `yaml:"member_group_names,omitempty" json:"memberGroupNames,omitempty"`
-	SortOrder        int      `yaml:"sort_order,omitempty" json:"sortOrder,omitempty"`
-	CreatedAt        string   `yaml:"created_at,omitempty" json:"createdAt,omitempty"`
-	UpdatedAt        string   `yaml:"updated_at,omitempty" json:"updatedAt,omitempty"`
+	// PrewarmTunnelOnLaunch 分组级预热代理隧道开关，默认关闭以免消耗流量。
+	PrewarmTunnelOnLaunch bool   `yaml:"prewarm_tunnel_on_launch,omitempty" json:"prewarmTunnelOnLaunch,omitempty"`
+	SortOrder             int    `yaml:"sort_order,omitempty" json:"sortOrder,omitempty"`
+	CreatedAt             string `yaml:"created_at,omitempty" json:"createdAt,omitempty"`
+	UpdatedAt             string `yaml:"updated_at,omitempty" json:"updatedAt,omitempty"`
 }
 
 type BrowserEnvironment struct {

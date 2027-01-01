@@ -18,6 +18,7 @@ export interface CoreSettingsForm {
   restoreLastSession: boolean
   startReadyTimeoutMs: number
   startStableWindowMs: number
+  bridgeCustomDns: string
 }
 
 export interface CoreEditForm {
@@ -31,6 +32,8 @@ export interface CoreDownloadForm {
   url: string
   proxyMode: string
   proxyId: string
+  channelUrl: string
+  releaseTag: string
   mode?: 'download' | 'redownload'
 }
 

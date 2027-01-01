@@ -2,6 +2,7 @@ package backend
 
 import (
 	"ant-chrome/backend/internal/browser"
+	"ant-chrome/backend/internal/config"
 	"ant-chrome/backend/internal/launchcode"
 	"fmt"
 	"time"
@@ -14,6 +15,9 @@ func (a *App) StartInstance(profileId string) (*browser.Profile, error) {
 
 // StartInstanceWithParams 实现 launchcode.BrowserStarterWithParams 接口
 func (a *App) StartInstanceWithParams(profileId string, params launchcode.LaunchRequestParams) (*browser.Profile, error) {
+	if params.Background {
+		return a.browserInstanceStartSilentInternal(profileId, params.LaunchArgs, params.StartURLs, params.SkipDefaultStartURLs, false, params.ProxyId, params.ProxyConfig)
+	}
 	preferVisibleWindow := shouldPreferVisibleWindowForStartWithParams(params.StartURLs)
 	return a.browserInstanceStartInternal(profileId, params.LaunchArgs, params.StartURLs, params.SkipDefaultStartURLs, preferVisibleWindow, false, params.ProxyId, params.ProxyConfig)
 }
@@ -98,6 +102,18 @@ func (a *App) BrowserInstanceStartByCode(code string) (*browser.Profile, error) 
 	return a.BrowserInstanceStart(profileId)
 }
 
+// BrowserInstanceStartByCodeSilent 通过 LaunchCode 后台静默启动实例。
+func (a *App) BrowserInstanceStartByCodeSilent(code string) (*browser.Profile, error) {
+	if a.launchCodeSvc == nil {
+		return nil, fmt.Errorf("launch code service not initialized")
+	}
+	profileId, err := a.launchCodeSvc.Resolve(code)
+	if err != nil {
+		return nil, err
+	}
+	return a.BrowserInstanceStartSilent(profileId)
+}
+
 // GetLaunchServerInfo 返回 LaunchServer 的当前监听信息（Wails 绑定）
 func (a *App) GetLaunchServerInfo() map[string]interface{} {
 	preferredPort := 0
@@ -124,7 +140,8 @@ func (a *App) GetLaunchServerInfo() map[string]interface{} {
 	}
 
 	info := map[string]interface{}{
-		"host":          "127.0.0.1",
+		"host":          config.DefaultLaunchServerListenHost,
+		"listenHost":    config.DefaultLaunchServerListenHost,
 		"preferredPort": preferredPort,
 		"port":          actualPort,
 		"ready":         actualPort > 0,
@@ -135,15 +152,24 @@ func (a *App) GetLaunchServerInfo() map[string]interface{} {
 			"header":     authHeader,
 		},
 	}
+	if a.config != nil {
+		cfgHost := config.LaunchServerListenHost(a.config.LaunchServer.ListenHost)
+		info["host"] = cfgHost
+		info["listenHost"] = cfgHost
+	}
 	if actualPort > 0 {
-		info["baseUrl"] = fmt.Sprintf("http://127.0.0.1:%d", actualPort)
-		info["cdpUrl"] = fmt.Sprintf("http://127.0.0.1:%d", actualPort)
+		baseURL := fmt.Sprintf("http://127.0.0.1:%d", actualPort)
 		if a.launchServer != nil {
+			baseURL = a.launchServer.BaseURL()
+			info["host"] = a.launchServer.ListenHost()
+			info["listenHost"] = a.launchServer.ListenHost()
 			info["activeDebugPort"] = a.launchServer.ActiveDebugPort()
 			activeProfileID, activeProfileName, _ := a.launchServer.ActiveProfile()
 			info["activeProfileId"] = activeProfileID
 			info["activeProfileName"] = activeProfileName
 		}
+		info["baseUrl"] = baseURL
+		info["cdpUrl"] = baseURL
 	} else {
 		info["baseUrl"] = ""
 		info["cdpUrl"] = ""

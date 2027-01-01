@@ -135,6 +135,43 @@ export interface BrowserFingerprintCapabilityReport {
   warnings: string[]
 }
 
+export type BrowserFingerprintCapabilitySupport = 'supported' | 'supported_measured' | 'supported_documented' | 'supported_policy' | 'unsupported' | 'unsupported_measured' | 'unsupported_documented' | 'unsupported_policy' | 'converted' | 'unknown'
+
+export interface BrowserFingerprintCapabilityVersion {
+  key: string
+  label: string
+  minMajor: number
+  maxMajor: number
+  source: string
+  note: string
+}
+
+export interface BrowserFingerprintCapabilityItem {
+  arg: string
+  label: string
+  sample: string
+  runtimeArg: string
+  support: Record<string, BrowserFingerprintCapabilitySupport>
+  note: string
+}
+
+export interface BrowserFingerprintCapabilityGroup {
+  key: string
+  label: string
+  items: BrowserFingerprintCapabilityItem[]
+}
+
+export interface BrowserFingerprintCapabilityTable {
+  schemaVersion: number
+  updatedAt: string
+  notes: string[]
+  currentVersionKey: string
+  currentMajor: number
+  versions: BrowserFingerprintCapabilityVersion[]
+  groups: BrowserFingerprintCapabilityGroup[]
+  warnings: string[]
+}
+
 export interface BrowserProfilePackageExportResult {
   cancelled: boolean
   zipPath: string
@@ -207,6 +244,7 @@ export interface BrowserProfilePackageImportPreview {
   conflicts: BrowserProfilePackageImportConflict[]
   portableSessionAvailable?: boolean
   portableSessionProfileCount?: number
+  portableSessionEncrypted?: boolean
   message: string
 }
 
@@ -263,6 +301,8 @@ export interface BrowserSettings {
   maxConcurrentInstances: number
   // xray 表示 Xray + sing-box 组合连接栈；mihomo 表示独立 Mihomo 连接栈。
   defaultConnectorType: 'xray' | 'mihomo' | string
+  /** 全局自定义桥接 DNS；留空则使用节点/订阅 DNS。每行一个地址或整段 dns: YAML */
+  bridgeCustomDns: string
 }
 
 export interface ProxyCheckTarget {
@@ -283,6 +323,8 @@ export interface ProxyCheckSettings {
   speedTargetId: string
   ipHealthTargetId: string
   targets: ProxyCheckTarget[]
+  /** 后台自动探测：定时测速与虚拟分组健康探测，持续消耗流量；默认开启以保留自动故障切换 */
+  backgroundAutoProbeEnabled?: boolean
 }
 
 export interface BrowserCore {
@@ -322,7 +364,7 @@ export interface BrowserProxy {
   sourceFetchProxyId?: string
   /** 最近一次订阅刷新失败的错误信息（成功刷新后由后端清空） */
   sourceLastRefreshError?: string
-  /** 订阅刷新后该节点已不在来源列表中（名称/国家都匹配不上），保留在池内但标记异常 */
+  /** 订阅刷新后该节点已不在来源列表中（名称/国家都匹配不上），保留在池内但标记已失效 */
   sourceMissing?: boolean
   sourceMissingSince?: string
   lastLatencyMs?: number
@@ -334,7 +376,7 @@ lastTestedAt?: string
   lastIPHealthJson?: string
 }
 
-/** 订阅源刷新结果（后端统一匹配逻辑：名称 → 同国家 → 标记异常） */
+/** 订阅源刷新结果（后端统一匹配逻辑：名称 → 同国家 → 标记已失效） */
 export interface ProxySourceRefreshResult {
   sourceId: string
   sourceUrl: string
@@ -346,13 +388,29 @@ export interface ProxySourceRefreshResult {
   total: number
 }
 
-/** 清理异常节点时被跳过的行：仍被实例绑定或虚拟分组引用 */
+/** 清理已失效节点时被跳过的行：仍被实例绑定或虚拟分组引用 */
 export interface ProxyMissingCleanupSkip {
   proxyId: string
   proxyName: string
   sourceId: string
   /** instance = 被实例绑定 / virtual_group = 被虚拟分组引用 */
   reason: string
+  detail: string
+}
+
+/** 实例代理变更记录（自动故障切换 / 绑定自愈） */
+export interface InstanceProxyChangeLog {
+  id: number
+  at: string
+  profileId: string
+  profileName: string
+  groupId: string
+  groupName: string
+  fromProxyId: string
+  toProxyId: string
+  kind: string
+  trigger: string
+  status: string
   detail: string
 }
 
@@ -375,6 +433,8 @@ export interface BrowserProxyVirtualGroup {
   preferredProxyId?: string
   memberProxyIds: string[]
   memberGroupNames?: string[]
+  /** 分组级预热代理隧道开关，默认关闭 */
+  prewarmTunnelOnLaunch?: boolean
   sortOrder?: number
   createdAt?: string
   updatedAt?: string

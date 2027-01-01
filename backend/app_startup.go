@@ -84,6 +84,9 @@ func (a *App) startup(ctx context.Context) {
 	a.startupInitBackupScheduler()
 	a.startupInitProxySourceRefreshScheduler()
 	a.startupInitRuntimeCleanup()
+	a.NotifyPendingAppUpdate()
+	a.startupInitAutoUpdateCheck()
+	a.startupReady.Store(true)
 	a.emitRuntimeEvent("app:ready")
 
 	log.Info("应用启动成功")
@@ -165,10 +168,10 @@ func (a *App) reportDatabaseRecovery(log *logger.Logger, recovery database.Recov
 		logger.F("backup", recovery.BrokenBackupPath),
 		logger.F("parked", recovery.BrokenParkedPath))
 	a.emitRuntimeEvent("app:db-recovered", map[string]any{
-		"reason":       recovery.Reason,
-		"backup_path":  recovery.BrokenBackupPath,
-		"parked_path":  recovery.BrokenParkedPath,
-		"recovered":    true,
+		"reason":      recovery.Reason,
+		"backup_path": recovery.BrokenBackupPath,
+		"parked_path": recovery.BrokenParkedPath,
+		"recovered":   true,
 	})
 }
 
@@ -192,6 +195,7 @@ func (a *App) startupInitManagers(cfg *config.Config, db *database.DB) error {
 	a.browserMgr.ProxyDAO = browser.NewSQLiteProxyDAO(conn)
 	a.browserMgr.ProxyVirtualGroupDAO = browser.NewSQLiteProxyVirtualGroupDAO(conn)
 	a.browserMgr.ProxyVirtualGroupMemberStateDAO = browser.NewSQLiteProxyVirtualGroupMemberStateDAO(conn)
+	a.browserMgr.InstanceProxyChangeLogDAO = browser.NewSQLiteInstanceProxyChangeLogDAO(conn)
 	a.browserMgr.CoreDAO = browser.NewSQLiteCoreDAO(conn)
 	a.browserMgr.BookmarkDAO = browser.NewSQLiteBookmarkDAO(conn)
 	a.browserMgr.GroupDAO = browser.NewSQLiteGroupDAO(conn)
@@ -231,7 +235,8 @@ func (a *App) startupInitLaunchCode(log *logger.Logger) {
 
 func (a *App) startupInitLaunchServer(log *logger.Logger) {
 	port := a.config.LaunchServer.Port
-	a.launchServer = launchcode.NewLaunchServer(a.launchCodeSvc, a, a.browserMgr, port)
+	listenHost := config.LaunchServerListenHost(a.config.LaunchServer.ListenHost)
+	a.launchServer = launchcode.NewLaunchServerWithHost(a.launchCodeSvc, a, a.browserMgr, port, listenHost)
 	a.launchServer.SetAPIAuthConfig(launchcode.APIAuthConfig{
 		Enabled: a.config.LaunchServer.Auth.Enabled,
 		APIKey:  a.config.LaunchServer.Auth.APIKey,
@@ -242,7 +247,8 @@ func (a *App) startupInitLaunchServer(log *logger.Logger) {
 		return
 	}
 	log.Debug("LaunchServer 监听地址",
-		logger.F("url", fmt.Sprintf("http://127.0.0.1:%d", a.launchServer.Port())),
+		logger.F("url", a.launchServer.BaseURL()),
+		logger.F("listen_host", a.launchServer.ListenHost()),
 		logger.F("preferred_port", port),
 	)
 }
@@ -291,6 +297,12 @@ func (a *App) startupInitSpeedScheduler() {
 
 func (a *App) ensureSpeedScheduler() {
 	if a == nil || a.config == nil || a.browserMgr == nil || a.browserMgr.ProxyDAO == nil {
+		return
+	}
+	// 后台自动探测关闭时停掉调度器，避免定时测速与虚拟分组探测继续消耗代理流量。
+	// 手动测速 / IP 健康检测不经过调度器，仍可正常使用。
+	if !a.config.ProxyCheck.IsBackgroundAutoProbeEnabled() {
+		a.stopSpeedScheduler()
 		return
 	}
 	interval, failureRetry, schedulerConcurrency := a.proxySpeedSchedule()
@@ -345,6 +357,8 @@ func (a *App) stopSpeedScheduler() {
 	if a == nil || a.speedScheduler == nil {
 		return
 	}
-	a.speedScheduler.Stop()
+	if !a.speedScheduler.StopWithTimeout(shutdownSpeedSchedulerWait) {
+		logger.New("App").Warn("等待后台测速结束超时，继续重启测速调度器")
+	}
 	a.speedScheduler = nil
 }

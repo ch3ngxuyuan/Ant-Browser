@@ -34,6 +34,7 @@ type Profile struct {
 	GroupId            string   `json:"groupId"` // 所属分组ID
 	LaunchCode         string   `json:"launchCode"`
 	WindowMarkerCode   string   `json:"windowMarkerCode,omitempty"`
+	Background         bool     `json:"background,omitempty"` // 本次运行是否为后台静默启动（仅运行态，不落盘）
 	Running            bool     `json:"running"`
 	DebugPort          int      `json:"debugPort"`
 	DebugReady         bool     `json:"debugReady"`
@@ -91,6 +92,8 @@ type Settings struct {
 	StartStableWindowMs    int      `json:"startStableWindowMs"`
 	MaxConcurrentInstances int      `json:"maxConcurrentInstances"`
 	DefaultConnectorType   string   `json:"defaultConnectorType"`
+	// BridgeCustomDNS 全局自定义桥接 DNS；留空则使用节点/订阅 DNS。
+	BridgeCustomDNS string `json:"bridgeCustomDns"`
 }
 
 // CoreInput 内核配置输入
@@ -176,6 +179,7 @@ type Manager struct {
 	ProxyDAO                        ProxyDAO
 	ProxyVirtualGroupDAO            ProxyVirtualGroupDAO
 	ProxyVirtualGroupMemberStateDAO ProxyVirtualGroupMemberStateDAO
+	InstanceProxyChangeLogDAO       InstanceProxyChangeLogDAO
 	CoreDAO                         CoreDAO
 	BookmarkDAO                     BookmarkDAO
 	GroupDAO                        GroupDAO

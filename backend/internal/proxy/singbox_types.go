@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	singBoxBridgeIdleTTL         = 45 * time.Second
+	singBoxBridgeIdleTTL         = 5 * time.Minute
 	singBoxBridgeCleanupInterval = 15 * time.Second
 )
 
@@ -22,6 +22,7 @@ type SingBoxBridge struct {
 	Stopping     bool
 	LastError    string
 	Outbound     map[string]interface{}
+	DNSServers   string
 	RefCount     int
 	LastUsedAt   time.Time
 	Restarting   bool

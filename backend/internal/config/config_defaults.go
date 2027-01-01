@@ -34,7 +34,7 @@ const (
 	// 虚拟分组健康状态默认参数。
 	DefaultVirtualGroupProbeIntervalMinutes = 5
 	DefaultDegradeFailureThreshold          = 2
-	DefaultRestoreSuccessThreshold          = 2
+	DefaultRestoreSuccessThreshold          = 1
 	DefaultRuntimeFailoverCooldownMinutes   = 10
 	DefaultRuntimeFailoverMaxAttempts       = 3
 	MaxVirtualGroupHealthThreshold          = 5
@@ -247,11 +247,28 @@ func normalizeConfig(config *Config) {
 	if config.ProxySourceRefresh.Enabled == nil {
 		config.ProxySourceRefresh.Enabled = defaultConfig.ProxySourceRefresh.Enabled
 	}
+	if config.Update.Enabled == nil {
+		config.Update.Enabled = defaultConfig.Update.Enabled
+	}
+	if config.Update.AutoCheck == nil {
+		config.Update.AutoCheck = defaultConfig.Update.AutoCheck
+	}
+	if config.Update.VerifyChecksum == nil {
+		config.Update.VerifyChecksum = defaultConfig.Update.VerifyChecksum
+	}
+	if config.Update.CheckIntervalHours <= 0 {
+		config.Update.CheckIntervalHours = defaultConfig.Update.CheckIntervalHours
+	}
+	if strings.TrimSpace(config.Update.Repo) == "" {
+		config.Update.Repo = defaultConfig.Update.Repo
+	}
+	config.Update.Proxy = strings.TrimSpace(config.Update.Proxy)
 	config.Browser.ProxySourceIgnoredNames = normalizeSourceIgnoredNames(config.Browser.ProxySourceIgnoredNames)
 
 	if config.LaunchServer.Port <= 0 {
 		config.LaunchServer.Port = defaultConfig.LaunchServer.Port
 	}
+	config.LaunchServer.ListenHost = LaunchServerListenHost(config.LaunchServer.ListenHost)
 	config.LaunchServer.Auth.APIKey = strings.TrimSpace(config.LaunchServer.Auth.APIKey)
 	if strings.TrimSpace(config.LaunchServer.Auth.Header) == "" {
 		config.LaunchServer.Auth.Header = defaultConfig.LaunchServer.Auth.Header
@@ -399,6 +416,13 @@ func DefaultConfig() *Config {
 		ProxySourceRefresh: ProxySourceRefreshConfig{
 			Enabled: boolPtr(true),
 		},
+		Update: UpdateConfig{
+			Enabled:            boolPtr(true),
+			AutoCheck:          boolPtr(true),
+			CheckIntervalHours: 24,
+			Repo:               "black-ant/Ant-Browser",
+			VerifyChecksum:     boolPtr(true),
+		},
 		ProxyCheck: ProxyCheckConfig{
 			BridgeStartTimeoutMs: 15000,
 			SpeedIntervalMinutes: DefaultProxySpeedIntervalMinutes,
@@ -415,6 +439,7 @@ func DefaultConfig() *Config {
 			RuntimeFailoverEnabled:           boolPtr(true),
 			RuntimeFailoverCooldownMinutes:   DefaultRuntimeFailoverCooldownMinutes,
 			RuntimeFailoverMaxAttempts:       DefaultRuntimeFailoverMaxAttempts,
+			BackgroundAutoProbeEnabled:       boolPtr(true),
 		},
 		Logging: LoggingConfig{
 			Level:           "info",
@@ -439,7 +464,8 @@ func DefaultConfig() *Config {
 			},
 		},
 		LaunchServer: LaunchServerConfig{
-			Port: DefaultLaunchServerPort,
+			Port:       DefaultLaunchServerPort,
+			ListenHost: DefaultLaunchServerListenHost,
 			Auth: LaunchServerAuthConfig{
 				Enabled: false,
 				APIKey:  "",

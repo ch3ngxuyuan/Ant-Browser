@@ -60,7 +60,7 @@ function parseChainSocks5Config(proxyConfig: string): ChainSocks5Config | null {
   }
 }
 
-export function parseProxyInfo(proxyConfig: string): { type: string; server: string; port: number } {
+export function parseProxyInfo(proxyConfig: string): { type: string; server: string; port: number | string } {
   const cfg = proxyConfig.trim()
   if (cfg === 'direct://') return { type: 'direct', server: '-', port: 0 }
 
@@ -82,7 +82,9 @@ export function parseProxyInfo(proxyConfig: string): { type: string; server: str
   try {
     const parsed = yaml.load(cfg) as ClashProxy[] | ClashProxy
     const proxy = Array.isArray(parsed) ? parsed[0] : parsed
-    return { type: proxy?.type || '-', server: proxy?.server || '-', port: proxy?.port || 0 }
+    const portRange = proxy?.['port-range']
+    const port = proxy?.port || (portRange !== undefined && portRange !== null && String(portRange).trim() ? String(portRange).trim() : 0)
+    return { type: proxy?.type || '-', server: proxy?.server || '-', port }
   } catch {
     return { type: '-', server: '-', port: 0 }
   }
@@ -405,41 +407,4 @@ export function resolveImportSourceID(list: BrowserProxy[], sourceURL: string, s
 
 export function nextProxyID(): string {
   return `proxy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-export function createExistingProxyPicker(oldSourceProxies: BrowserProxy[]) {
-  const exactMap = new Map<string, BrowserProxy[]>()
-  const nameMap = new Map<string, BrowserProxy[]>()
-  oldSourceProxies.forEach(item => {
-    const exactKey = `${item.proxyName}|||${item.proxyConfig}`
-    const exactList = exactMap.get(exactKey) || []
-    exactList.push(item)
-    exactMap.set(exactKey, exactList)
-
-    const nameKey = item.proxyName
-    const nameList = nameMap.get(nameKey) || []
-    nameList.push(item)
-    nameMap.set(nameKey, nameList)
-  })
-
-  return (name: string, configText: string): BrowserProxy | null => {
-    const exactKey = `${name}|||${configText}`
-    const exactList = exactMap.get(exactKey)
-    if (exactList && exactList.length > 0) {
-      const item = exactList.shift()
-      if (item?.proxyId) return item
-    }
-
-    const nameList = nameMap.get(name)
-    if (nameList && nameList.length > 0) {
-      const item = nameList.shift()
-      if (item?.proxyId) return item
-    }
-    return null
-  }
-}
-
-export function createExistingProxyIDPicker(oldSourceProxies: BrowserProxy[]) {
-  const pickExisting = createExistingProxyPicker(oldSourceProxies)
-  return (name: string, configText: string): string | null => pickExisting(name, configText)?.proxyId || null
 }
