@@ -1,4 +1,4 @@
-﻿import { useState } from 'react'
+import { useState } from 'react'
 import { toast } from '../../../shared/components'
 import type { BrowserProfile, BrowserProfileCopyOptions, BrowserProfilePackageImportAction, BrowserProfilePackageImportPreview, BrowserProxy } from '../types'
 import { BrowserCoreEditorModal, BrowserListHeader, BrowserListSettingsModal } from '../components/BrowserListLayout'
@@ -10,7 +10,7 @@ import { createBrowserProfileCopyOptions, isBrowserProfileCopyOptionsValid } fro
 import { buildBrowserProfileCopyName } from '../copyName'
 import { resolveActionFeedback } from '../utils/actionErrors'
 import { BrowserListDialogs } from './browserList/BrowserListDialogs'
-import { useBrowserListDerived, useBrowserListViewState } from './browserList/useBrowserListViewState'
+import { BROWSER_LIST_TOGGLEABLE_COLUMNS, useBrowserListDerived, useBrowserListViewState } from './browserList/useBrowserListViewState'
 import { useBrowserListSettings } from './browserList/useBrowserListSettings'
 import { useBrowserListData } from './browserList/useBrowserListData'
 import { useBrowserProfileActions } from './browserList/useBrowserProfileActions'
@@ -41,6 +41,9 @@ export function BrowserListPage() {
     setFilters,
     headerCollapsed,
     setHeaderCollapsed,
+    hiddenColumns,
+    toggleColumnVisibility,
+    resetHiddenColumns,
   } = useBrowserListViewState()
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -619,6 +622,10 @@ export function BrowserListPage() {
         runningCount={runningCount}
         headerCollapsed={headerCollapsed}
         viewMode={viewMode}
+        toggleableColumns={BROWSER_LIST_TOGGLEABLE_COLUMNS}
+        hiddenColumns={hiddenColumns}
+        onToggleColumnVisibility={toggleColumnVisibility}
+        onResetHiddenColumns={resetHiddenColumns}
         proxies={proxies}
         cores={cores}
         groups={groups}
@@ -651,6 +658,7 @@ export function BrowserListPage() {
       <BrowserProfilesPanel
         loading={loading}
         viewMode={viewMode}
+        hiddenColumns={hiddenColumns}
         profiles={filteredProfiles}
         proxies={proxies}
         virtualGroups={proxyVirtualGroups}

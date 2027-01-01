@@ -25,10 +25,62 @@ func TestEvaluateIPPurity(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown isp defaults to residential_isp", func(t *testing.T) {
+	t.Run("unknown org conservatively rated as unknown", func(t *testing.T) {
 		res := EvaluateIPPurity("AS153371 BACK WAVES LIMITED", nil, nil, nil, 150)
-		if res.IPType != "residential_isp" || res.PurityScore != 84 || res.UsageLabel != "真人使用为主" {
-			t.Fatalf("unexpected residential_isp assessment: %+v", res)
+		if res.IPType != "unknown" || res.PurityScore != 58 || res.IsResidential || res.UsageLabel != "真人与代理混用" {
+			t.Fatalf("unexpected unknown org assessment: %+v", res)
+		}
+	})
+
+	t.Run("ipwho.is hosting connection type detected as datacenter", func(t *testing.T) {
+		raw := []byte(`{
+			"ip": "103.151.173.207",
+			"success": true,
+			"country": "Japan",
+			"country_code": "JP",
+			"region": "Tokyo",
+			"city": "Tokyo",
+			"connection": {
+				"asn": 134972,
+				"org": "KIDC LIMITED",
+				"isp": "IKUUU NETWORK LTD",
+				"type": "hosting"
+			}
+		}`)
+		info, err := ParseMultiChannelProbeBody(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if info.ConnectionType != "hosting" || info.IsHosting == nil || !*info.IsHosting {
+			t.Fatalf("expected hosting flag from connection.type, got: %+v", info)
+		}
+		result := map[string]interface{}{}
+		enrichIPHealthMapWithPurity(result, info, 120)
+		if result["ipType"] != "datacenter" || result["purityScore"] != int64(34) || result["isResidential"] != false {
+			t.Fatalf("expected datacenter purity=34, got: %+v", result)
+		}
+	})
+
+	t.Run("ipwho.is isp connection type rated as residential_isp", func(t *testing.T) {
+		raw := []byte(`{
+			"ip": "198.51.100.20",
+			"success": true,
+			"country": "Japan",
+			"country_code": "JP",
+			"connection": {
+				"org": "Regional Fiber Co",
+				"isp": "Regional Fiber Co",
+				"type": "isp"
+			}
+		}`)
+		info, err := ParseMultiChannelProbeBody(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		result := map[string]interface{}{}
+		enrichIPHealthMapWithPurity(result, info, 100)
+		if result["ipType"] != "residential_isp" || result["purityScore"] != int64(84) || result["isResidential"] != true {
+			t.Fatalf("expected residential_isp purity=84, got: %+v", result)
 		}
 	})
 
@@ -37,6 +89,34 @@ func TestEvaluateIPPurity(t *testing.T) {
 		res := EvaluateIPPurity("AS7922 Comcast Cable Communications", nil, &isProxy, nil, 3500)
 		if res.PurityScore != 70 || res.UsageLabel != "真人与代理混用" {
 			t.Fatalf("unexpected penalized assessment: %+v", res)
+		}
+	})
+
+	t.Run("ippure datacenter broadcast penalized", func(t *testing.T) {
+		result := map[string]interface{}{
+			"ip":             "172.233.84.72",
+			"asOrganization": "Linode",
+			"fraudScore":     float64(30),
+			"isResidential":  false,
+			"isBroadcast":    true,
+		}
+		enrichIPHealthMapWithPurity(result, nil, 100)
+		if result["purityScore"] != int64(35) || result["ipType"] != "datacenter" || result["_heuristic"] != false {
+			t.Fatalf("expected penalized datacenter broadcast purity=35, got: %+v", result)
+		}
+	})
+
+	t.Run("ippure native residential keeps score", func(t *testing.T) {
+		result := map[string]interface{}{
+			"ip":             "198.51.100.88",
+			"asOrganization": "Comcast",
+			"fraudScore":     float64(15),
+			"isResidential":  true,
+			"isBroadcast":    false,
+		}
+		enrichIPHealthMapWithPurity(result, nil, 100)
+		if result["purityScore"] != int64(85) || result["ipType"] != "residential" || result["_heuristic"] != false {
+			t.Fatalf("expected native residential purity=85, got: %+v", result)
 		}
 	})
 }

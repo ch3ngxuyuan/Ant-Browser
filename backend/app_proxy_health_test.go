@@ -1,17 +1,24 @@
 package backend
 
-import "testing"
+import (
+	"ant-chrome/backend/internal/config"
+	"testing"
+)
 
 func TestProxySpeedBatchConcurrencyClamp(t *testing.T) {
 	app := NewApp("")
+	app.config = config.DefaultConfig()
+	app.config.ProxyCheck.SpeedConcurrency = 8
+
 	cases := []struct {
 		name      string
 		requested int
 		total     int
 		want      int
 	}{
-		{"frontend default 20 runs at 20", 20, 100, 20},
-		{"zero falls back to default 5", 0, 100, 5},
+		{"zero uses configured speedConcurrency", 0, 100, 8},
+		{"zero never exceeds total", 0, 3, 3},
+		{"explicit 20 runs at 20", 20, 100, 20},
 		{"oversized request clamps to 20", 100, 100, 20},
 		{"never exceeds total", 20, 3, 3},
 		{"empty total", 20, 0, 0},

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { BrowserCore, BrowserProfile } from '../../types'
 import { EMPTY_FILTERS, type InstanceFilters } from '../../components/InstanceFilterBar'
 import type { BrowserViewMode } from '../../components/BrowserListLayout'
@@ -22,6 +22,37 @@ export const resolveProfileStatus = (running: boolean, debugReady: boolean, star
   return { variant: 'default' as const, label: '已停止' }
 }
 
+export const BROWSER_LIST_TOGGLEABLE_COLUMNS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'running', label: '状态' },
+  { key: 'coreId', label: '核心' },
+  { key: 'proxyId', label: '代理' },
+  { key: 'launchCode', label: '快捷打开码' },
+  { key: 'keywords', label: '关键字' },
+  { key: 'updatedAt', label: '上次更新' },
+]
+
+const BROWSER_LIST_TOGGLEABLE_COLUMN_KEY_SET = new Set(BROWSER_LIST_TOGGLEABLE_COLUMNS.map((item) => item.key))
+const BROWSER_LIST_HIDDEN_COLUMNS_KEY = 'browser:list:hiddenColumns:v1'
+
+function readBrowserListHiddenColumns(): string[] {
+  try {
+    const raw = localStorage.getItem(BROWSER_LIST_HIDDEN_COLUMNS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return Array.from(
+      new Set(
+        parsed
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter((key) => BROWSER_LIST_TOGGLEABLE_COLUMN_KEY_SET.has(key)),
+      ),
+    )
+  } catch {
+    return []
+  }
+}
+
 export function useBrowserListViewState() {
   const [viewMode, setViewMode] = useState<BrowserViewMode>(() => {
     return (localStorage.getItem('browser:viewMode') as BrowserViewMode) || 'table'
@@ -39,6 +70,7 @@ export function useBrowserListViewState() {
   const [headerCollapsed, setHeaderCollapsed] = useState(() => {
     return localStorage.getItem('browser:headerCollapsed') === 'true'
   })
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(() => readBrowserListHiddenColumns())
 
   useEffect(() => {
     const serializable = { ...filters, tags: Array.from(filters.tags) }
@@ -53,6 +85,25 @@ export function useBrowserListViewState() {
     localStorage.setItem('browser:headerCollapsed', String(headerCollapsed))
   }, [headerCollapsed])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(BROWSER_LIST_HIDDEN_COLUMNS_KEY, JSON.stringify(hiddenColumns))
+    } catch { /* ignore */ }
+  }, [hiddenColumns])
+
+  const toggleColumnVisibility = (columnKey: string) => {
+    if (!BROWSER_LIST_TOGGLEABLE_COLUMN_KEY_SET.has(columnKey)) return
+    setHiddenColumns((prev) => (
+      prev.includes(columnKey)
+        ? prev.filter((key) => key !== columnKey)
+        : [...prev, columnKey]
+    ))
+  }
+
+  const resetHiddenColumns = () => {
+    setHiddenColumns([])
+  }
+
   return {
     viewMode,
     setViewMode,
@@ -60,6 +111,9 @@ export function useBrowserListViewState() {
     setFilters,
     headerCollapsed,
     setHeaderCollapsed,
+    hiddenColumns,
+    toggleColumnVisibility,
+    resetHiddenColumns,
   }
 }
 

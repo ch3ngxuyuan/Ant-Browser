@@ -63,10 +63,10 @@ func (a *App) BrowserProxyBatchTestSpeed(proxyIds []string, concurrency int) []P
 	return results
 }
 
-// 手动批量测速的并发钳制独立于“测速并发上限”设置（该设置只约束定时测速调度）。
+// 手动批量测速：当调用方未指定并发（<=0）时读取设置页的测速并发配置（speed_concurrency），
+// 显式指定并发时最高钳制到 manualProxySpeedBatchMax。
 const (
-	manualProxySpeedBatchDefault = 5
-	manualProxySpeedBatchMax     = 20
+	manualProxySpeedBatchMax = 20
 )
 
 func (a *App) proxySpeedBatchConcurrency(requested int, total int) int {
@@ -74,7 +74,7 @@ func (a *App) proxySpeedBatchConcurrency(requested int, total int) int {
 		return 0
 	}
 	if requested <= 0 {
-		requested = manualProxySpeedBatchDefault
+		requested = a.proxySpeedConcurrencyLimit()
 	}
 	if requested > manualProxySpeedBatchMax {
 		requested = manualProxySpeedBatchMax

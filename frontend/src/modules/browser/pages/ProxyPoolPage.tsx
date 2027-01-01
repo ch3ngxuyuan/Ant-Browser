@@ -30,7 +30,6 @@ import {
 import { MieruKernelBanner } from './proxyPool/MieruKernelBanner'
 import { ProxyPoolHeader } from './proxyPool/ProxyPoolHeader'
 import { InstanceProxyChangeLogModal } from './proxyPool/InstanceProxyChangeLogModal'
-import { ProxySponsorBar } from './proxyPool/ProxySponsorBar'
 import { ProxyPoolTableCard } from './proxyPool/ProxyPoolTableCard'
 import { ProxyVirtualGroupMembersModal } from './proxyPool/ProxyVirtualGroupMembersModal'
 import { ProxyPoolCheckSettingsModal } from './proxyPool/ProxyPoolCheckSettingsModal'
@@ -87,6 +86,10 @@ export function ProxyPoolPage() {
   const [filterKeyword, setFilterKeyword] = useState('')
   const [filterGroup, setFilterGroup] = useState<string>('all')
   const [filterAvailableOnly, setFilterAvailableOnly] = useState(false)
+  const [filterMinPurity, setFilterMinPurity] = useState('')
+  const [filterExcludeHeuristic, setFilterExcludeHeuristic] = useState(false)
+  const [filterResidentialOnly, setFilterResidentialOnly] = useState(false)
+  const [filterNativeOnly, setFilterNativeOnly] = useState(false)
   const [sortColumn, setSortColumn] = useState<string>('') // 默认不排序
   const [sortOrder, setSortOrder] = useState<SortOrder>(undefined)
 
@@ -354,6 +357,10 @@ export function ProxyPoolPage() {
     filterKeyword,
     filterGroup,
     filterAvailableOnly,
+    filterMinPurity,
+    filterExcludeHeuristic,
+    filterResidentialOnly,
+    filterNativeOnly,
     virtualGroups,
     sortColumn,
     sortOrder,
@@ -408,6 +415,11 @@ export function ProxyPoolPage() {
     handleBatchDeleteConfirm,
     removeSelectedId,
   } = useProxySelection({ proxies, filteredList, saveProxies })
+
+  const selectedProxies = useMemo(
+    () => displayList.filter(record => selectedIds.has(record.proxyId) && !record.isVirtual && record.proxyConfig !== 'direct://'),
+    [displayList, selectedIds],
+  )
 
   const [cleanupPreview, setCleanupPreview] = useState<ProxyMissingCleanupResult | null>(null)
   const [cleaningMissing, setCleaningMissing] = useState(false)
@@ -603,16 +615,19 @@ export function ProxyPoolPage() {
         testableCount={filteredList.filter(record => record.proxyConfig !== 'direct://' && !record.isVirtual).length}
       />
 
-      <ProxySponsorBar />
-
       <ProxyPoolTableCard
         allFilteredSelected={allFilteredSelected}
+        checkingAllIPHealth={checkingAllIPHealth}
         checkingIPHealthIds={checkingIPHealthIds}
         data={filteredList}
         filterGroup={filterGroup}
         filterKeyword={filterKeyword}
         filterProtocol={filterProtocol}
         filterAvailableOnly={filterAvailableOnly}
+        filterMinPurity={filterMinPurity}
+        filterExcludeHeuristic={filterExcludeHeuristic}
+        filterResidentialOnly={filterResidentialOnly}
+        filterNativeOnly={filterNativeOnly}
         globalCustomDns={globalCustomDns}
         groups={groups}
         virtualGroupOptions={virtualGroupOptions}
@@ -623,11 +638,16 @@ export function ProxyPoolPage() {
         latencyErrorMap={latencyErrorMap}
         loading={loading}
         onCheckOneIPHealth={(record) => void handleCheckOneIPHealth(record)}
+        onCheckSelectedIPHealth={() => void handleCheckAllIPHealth(selectedProxies)}
         onClearFilters={() => {
           setFilterProtocol('all')
           setFilterKeyword('')
           setFilterGroup('all')
           setFilterAvailableOnly(false)
+          setFilterMinPurity('')
+          setFilterExcludeHeuristic(false)
+          setFilterResidentialOnly(false)
+          setFilterNativeOnly(false)
         }}
         onDelete={handleDeleteClick}
         onEdit={handleEdit}
@@ -635,6 +655,10 @@ export function ProxyPoolPage() {
         onFilterKeywordChange={setFilterKeyword}
         onFilterProtocolChange={setFilterProtocol}
         onFilterAvailableOnlyChange={setFilterAvailableOnly}
+        onFilterMinPurityChange={setFilterMinPurity}
+        onFilterExcludeHeuristicChange={setFilterExcludeHeuristic}
+        onFilterResidentialOnlyChange={setFilterResidentialOnly}
+        onFilterNativeOnlyChange={setFilterNativeOnly}
         onOpenBatchDelete={() => setBatchDeleteConfirmOpen(true)}
         onOpenIPHealthDetail={openIPHealthDetail}
         onOpenVirtualGroupMembers={openVirtualGroupMembers}
@@ -645,6 +669,7 @@ export function ProxyPoolPage() {
           setSortOrder(order)
         }}
         onTestOne={(record) => void handleTestOne(record)}
+        onTestSelected={() => void handleTestAll(selectedProxies)}
         onToggleAll={handleToggleAll}
         onToggleOne={handleToggleOne}
         protocolOptions={protocolOptions}
@@ -657,6 +682,8 @@ export function ProxyPoolPage() {
         standaloneMap={standaloneMap}
         startingStandaloneIds={startingStandaloneIds}
         stoppingStandaloneIds={stoppingStandaloneIds}
+        testingAll={testingAll}
+        totalCount={displayList.length}
         onStartStandalone={handleOpenStandaloneModal}
         onStopStandalone={(proxyId) => void handleStopStandalone(proxyId)}
         onShowStandaloneDetail={(result) => {

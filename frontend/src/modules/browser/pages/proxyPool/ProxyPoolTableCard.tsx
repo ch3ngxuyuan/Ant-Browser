@@ -6,8 +6,14 @@ import type { SortOrder, TableColumn } from '../../../../shared/components/Table
 import type { ProxyIPHealthResult, StandaloneProxyBridgeResult } from '../../types'
 
 import { BUILTIN_PROXY_IDS, isSelectableProxyDisplay, sourceHostLabel, type ProxyDisplayInfo } from './helpers'
-import { readProxyPoolColumnWidths, writeProxyPoolColumnWidths } from './storage'
+import {
+  readProxyPoolColumnWidths,
+  readProxyPoolHiddenColumns,
+  writeProxyPoolColumnWidths,
+  writeProxyPoolHiddenColumns,
+} from './storage'
 import { BrowserEditSelect } from '../../components/BrowserEditSelect'
+import { ColumnVisibilityMenu } from '../../components/ColumnVisibilityMenu'
 import type { ProxyExitDisplayInfo } from './useProxyChecks'
 
 const DEFAULT_PROXY_POOL_COLUMN_WIDTHS: Record<string, number> = {
@@ -17,14 +23,33 @@ const DEFAULT_PROXY_POOL_COLUMN_WIDTHS: Record<string, number> = {
   ipHealth: 280,
 }
 
+const TOGGLEABLE_PROXY_POOL_COLUMNS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: 'groupName', label: '分组' },
+  { key: 'source', label: '来源' },
+  { key: 'dns', label: 'DNS' },
+  { key: 'type', label: '类型' },
+  { key: 'server', label: '服务器' },
+  { key: 'port', label: '端口' },
+  { key: 'latency', label: '延迟' },
+  { key: 'latencyEngine', label: '测速类型' },
+  { key: 'ipHealth', label: 'IP健康' },
+]
+
+const TOGGLEABLE_COLUMN_KEY_SET = new Set(TOGGLEABLE_PROXY_POOL_COLUMNS.map((item) => item.key))
+
 interface ProxyPoolTableCardProps {
   allFilteredSelected: boolean
+  checkingAllIPHealth: boolean
   checkingIPHealthIds: Set<string>
   data: ProxyDisplayInfo[]
   filterGroup: string
   filterKeyword: string
   filterProtocol: string
   filterAvailableOnly: boolean
+  filterMinPurity: string
+  filterExcludeHeuristic: boolean
+  filterResidentialOnly: boolean
+  filterNativeOnly: boolean
   globalCustomDns: string
   groups: string[]
   virtualGroupOptions: Array<{ value: string; label: string }>
@@ -32,6 +57,7 @@ interface ProxyPoolTableCardProps {
   ipHealthMap: Record<string, ProxyIPHealthResult>
   loading: boolean
   onCheckOneIPHealth: (record: ProxyDisplayInfo) => void
+  onCheckSelectedIPHealth: () => void
   onClearFilters: () => void
   onDelete: (proxyId: string) => void
   onEdit: (record: ProxyDisplayInfo) => void
@@ -39,6 +65,10 @@ interface ProxyPoolTableCardProps {
   onFilterKeywordChange: (nextValue: string) => void
   onFilterProtocolChange: (nextValue: string) => void
   onFilterAvailableOnlyChange: (checked: boolean) => void
+  onFilterMinPurityChange: (nextValue: string) => void
+  onFilterExcludeHeuristicChange: (checked: boolean) => void
+  onFilterResidentialOnlyChange: (checked: boolean) => void
+  onFilterNativeOnlyChange: (checked: boolean) => void
   onOpenBatchDelete: () => void
   onOpenIPHealthDetail: (proxyId: string) => void
   onOpenVirtualGroupMembers: (record: ProxyDisplayInfo) => void
@@ -46,6 +76,7 @@ interface ProxyPoolTableCardProps {
   onRefreshSingleSource: (sourceId: string) => void
   onSort: (next: { column: string; order: SortOrder }) => void
   onTestOne: (record: ProxyDisplayInfo) => void
+  onTestSelected: () => void
   onToggleAll: () => void
   onToggleOne: (proxyId: string) => void
   protocolOptions: string[]
@@ -61,6 +92,8 @@ interface ProxyPoolTableCardProps {
   standaloneMap: Record<string, StandaloneProxyBridgeResult>
   startingStandaloneIds: Set<string>
   stoppingStandaloneIds: Set<string>
+  testingAll: boolean
+  totalCount: number
   onStartStandalone: (record: ProxyDisplayInfo) => void
   onStopStandalone: (proxyId: string) => void
   onShowStandaloneDetail: (result: StandaloneProxyBridgeResult) => void
@@ -68,12 +101,17 @@ interface ProxyPoolTableCardProps {
 
 export function ProxyPoolTableCard({
   allFilteredSelected,
+  checkingAllIPHealth,
   checkingIPHealthIds,
   data,
   filterGroup,
   filterKeyword,
   filterProtocol,
   filterAvailableOnly,
+  filterMinPurity,
+  filterExcludeHeuristic,
+  filterResidentialOnly,
+  filterNativeOnly,
   globalCustomDns,
   groups,
   virtualGroupOptions,
@@ -81,6 +119,7 @@ export function ProxyPoolTableCard({
   ipHealthMap,
   loading,
   onCheckOneIPHealth,
+  onCheckSelectedIPHealth,
   onClearFilters,
   onDelete,
   onEdit,
@@ -88,6 +127,10 @@ export function ProxyPoolTableCard({
   onFilterKeywordChange,
   onFilterProtocolChange,
   onFilterAvailableOnlyChange,
+  onFilterMinPurityChange,
+  onFilterExcludeHeuristicChange,
+  onFilterResidentialOnlyChange,
+  onFilterNativeOnlyChange,
   onOpenBatchDelete,
   onOpenIPHealthDetail,
   onOpenVirtualGroupMembers,
@@ -95,6 +138,7 @@ export function ProxyPoolTableCard({
   onRefreshSingleSource,
   onSort,
   onTestOne,
+  onTestSelected,
   onToggleAll,
   onToggleOne,
   protocolOptions,
@@ -110,17 +154,40 @@ export function ProxyPoolTableCard({
   standaloneMap,
   startingStandaloneIds,
   stoppingStandaloneIds,
+  testingAll,
+  totalCount,
   onStartStandalone,
   onStopStandalone,
   onShowStandaloneDetail,
 }: ProxyPoolTableCardProps) {
-  const hasActiveFilters = filterProtocol !== 'all' || !!filterKeyword || filterGroup !== 'all' || filterAvailableOnly
+  const hasActiveFilters = filterProtocol !== 'all' || !!filterKeyword || filterGroup !== 'all' || filterAvailableOnly || !!filterMinPurity.trim() || filterExcludeHeuristic || filterResidentialOnly || filterNativeOnly
   const [openMoreProxyId, setOpenMoreProxyId] = useState<string | null>(null)
   const [moreMenuPlacement, setMoreMenuPlacement] = useState<'up' | 'down'>('down')
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>(() =>
+    readProxyPoolHiddenColumns().filter((key) => TOGGLEABLE_COLUMN_KEY_SET.has(key)),
+  )
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => ({
     ...DEFAULT_PROXY_POOL_COLUMN_WIDTHS,
     ...readProxyPoolColumnWidths(),
   }))
+
+  const hiddenColumnSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns])
+
+  const handleToggleColumnVisibility = useCallback((columnKey: string) => {
+    if (!TOGGLEABLE_COLUMN_KEY_SET.has(columnKey)) return
+    setHiddenColumns((prev) => {
+      const next = prev.includes(columnKey)
+        ? prev.filter((key) => key !== columnKey)
+        : [...prev, columnKey]
+      writeProxyPoolHiddenColumns(next)
+      return next
+    })
+  }, [])
+
+  const handleResetHiddenColumns = useCallback(() => {
+    setHiddenColumns([])
+    writeProxyPoolHiddenColumns([])
+  }, [])
 
   const handleColumnResize = useCallback((columnKey: string, width: number) => {
     setColumnWidths((prev) => {
@@ -216,13 +283,16 @@ export function ProxyPoolTableCard({
       ? result.purityScore
       : Math.max(0, Math.min(100, 100 - (result.fraudScore || 0)))
     const typeLabel = result.ipTypeLabel || (result.isResidential ? '住宅' : '机房')
+    const shortType = result.isResidential ? '住宅' : '机房'
+    const originLabel = result.isBroadcast ? '广播' : '原生'
     const detailLine = result.heuristic
-      ? `纯净度 ${purityScore} | ${typeLabel}${result.usageLabel ? ` | ${result.usageLabel}` : ''}`
-      : `纯净度 ${purityScore} (fraud ${result.fraudScore}) | ${typeLabel}${location ? ` | ${location}` : ''}`
+      ? `估算 ${purityScore} | ${typeLabel}${result.usageLabel ? ` | ${result.usageLabel}` : ''}`
+      : `纯净度 ${purityScore} (fraud ${result.fraudScore}) | ${shortType}·${originLabel}${location ? ` | ${location}` : ''}`
     const titleParts = [
       result.ip ? `出口IP: ${result.ip}` : '',
-      `纯净度: ${purityScore} (fraud ${result.fraudScore})`,
-      `类型: ${typeLabel}`,
+      `综合纯净度: ${purityScore} (fraud ${result.fraudScore})`,
+      `属性: ${typeLabel}`,
+      !result.heuristic ? `IP来源: ${result.isBroadcast ? '广播IP' : '原生IP'}` : '',
       result.usageLabel ? `使用特征: ${result.usageLabel}` : '',
       location ? `归属地: ${location}` : '',
       result.asOrganization ? `ISP: ${result.asOrganization}` : '',
@@ -601,6 +671,11 @@ export function ProxyPoolTableCard({
     onShowStandaloneDetail,
   ])
 
+  const visibleColumns = useMemo(
+    () => columns.filter((col) => !hiddenColumnSet.has(col.key)),
+    [columns, hiddenColumnSet],
+  )
+
   return (
     <Card className="w-full min-w-0 max-w-full">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4 min-w-0">
@@ -645,6 +720,64 @@ export function ProxyPoolTableCard({
           />
           只展示可用
         </label>
+        <label className="flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)] select-none">
+          <span className="whitespace-nowrap">纯净度 ≥</span>
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={filterMinPurity}
+            onChange={event => onFilterMinPurityChange(event.target.value)}
+            placeholder="不限"
+            className="w-16 h-8 px-2 text-xs rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-accent)]"
+          />
+        </label>
+        <label
+          className="flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)] cursor-pointer select-none"
+          title="仅保留主接口实测 IP 健康结果，排除多渠道启发式估算与未检测节点"
+        >
+          <input
+            type="checkbox"
+            checked={filterExcludeHeuristic}
+            onChange={event => onFilterExcludeHeuristicChange(event.target.checked)}
+            className="w-4 h-4 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+          />
+          排除估算
+        </label>
+        <label
+          className="flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)] cursor-pointer select-none"
+          title="仅展示住宅/家宽/移动 IP，排除机房与未检测节点"
+        >
+          <input
+            type="checkbox"
+            checked={filterResidentialOnly}
+            onChange={event => onFilterResidentialOnlyChange(event.target.checked)}
+            className="w-4 h-4 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+          />
+          仅住宅
+        </label>
+        <label
+          className="flex items-center gap-1.5 text-sm text-[var(--color-text-secondary)] cursor-pointer select-none"
+          title="仅展示主接口实测为原生 IP（非广播 IP）的节点"
+        >
+          <input
+            type="checkbox"
+            checked={filterNativeOnly}
+            onChange={event => onFilterNativeOnlyChange(event.target.checked)}
+            className="w-4 h-4 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+          />
+          仅原生
+        </label>
+        <ColumnVisibilityMenu
+          columns={TOGGLEABLE_PROXY_POOL_COLUMNS}
+          hiddenColumns={hiddenColumns}
+          onToggleColumn={handleToggleColumnVisibility}
+          onReset={handleResetHiddenColumns}
+          align="left"
+          onOpenChange={(nextOpen) => {
+            if (nextOpen) setOpenMoreProxyId(null)
+          }}
+        />
         <div className="flex-1" />
         {data.some(isSelectableProxyDisplay) && (
           <label className="flex items-center gap-1.5 text-sm text-[var(--color-text-muted)] cursor-pointer select-none">
@@ -663,15 +796,32 @@ export function ProxyPoolTableCard({
           </label>
         )}
         {selectedCount > 0 && (
-          <Button size="sm" variant="danger" onClick={onOpenBatchDelete}>
-            删除所选 ({selectedCount})
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={testingAll}
+              onClick={onTestSelected}
+            >
+              测试所选 ({selectedCount})
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={checkingAllIPHealth}
+              onClick={onCheckSelectedIPHealth}
+            >
+              检测IP健康 ({selectedCount})
+            </Button>
+            <Button size="sm" variant="danger" onClick={onOpenBatchDelete}>
+              删除所选 ({selectedCount})
+            </Button>
+          </div>
         )}
       </div>
       <Table
-        columns={columns}
+        columns={visibleColumns}
         data={data}
-        tableMinWidth="1640px"
         rowKey="proxyId"
         loading={loading}
         emptyText="暂无代理配置，点击上方按钮添加或导入"
@@ -684,6 +834,20 @@ export function ProxyPoolTableCard({
           if (record.isVirtual) onOpenVirtualGroupMembers(record)
         }}
       />
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-border-muted)] pt-3 text-xs text-[var(--color-text-muted)]">
+        <div className="flex flex-wrap items-center gap-3">
+          <span>
+            {data.length === totalCount
+              ? `共 ${totalCount} 条代理`
+              : `当前显示 ${data.length} 条，共 ${totalCount} 条代理`}
+          </span>
+          {selectedCount > 0 && (
+            <span className="text-[var(--color-text-secondary)]">
+              已选 {selectedCount} 条
+            </span>
+          )}
+        </div>
+      </div>
     </Card>
   )
 }

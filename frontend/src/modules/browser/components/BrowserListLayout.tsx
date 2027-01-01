@@ -5,6 +5,7 @@ import { Button, Card, FormItem, Input, Modal, Switch, Table, Textarea } from '.
 import type { TableColumn } from '../../../shared/components/Table'
 
 import type { BrowserCore, BrowserCoreInput, BrowserGroupWithCount, BrowserProxy, BrowserSettings } from '../types'
+import { ColumnVisibilityMenu } from './ColumnVisibilityMenu'
 import { InstanceFilterBar } from './InstanceFilterBar'
 import type { InstanceFilters } from './InstanceFilterBar'
 
@@ -16,6 +17,10 @@ interface BrowserListHeaderProps {
   runningCount: number
   headerCollapsed: boolean
   viewMode: BrowserViewMode
+  toggleableColumns: ReadonlyArray<{ key: string; label: string }>
+  hiddenColumns: string[]
+  onToggleColumnVisibility: (columnKey: string) => void
+  onResetHiddenColumns: () => void
   proxies: BrowserProxy[]
   cores: BrowserCore[]
   groups: BrowserGroupWithCount[]
@@ -37,6 +42,10 @@ export function BrowserListHeader({
   runningCount,
   headerCollapsed,
   viewMode,
+  toggleableColumns,
+  hiddenColumns,
+  onToggleColumnVisibility,
+  onResetHiddenColumns,
   proxies,
   cores,
   groups,
@@ -126,6 +135,16 @@ export function BrowserListHeader({
               <List className="w-4 h-4" />
             </button>
           </div>
+
+          {viewMode === 'table' && (
+            <ColumnVisibilityMenu
+              columns={toggleableColumns}
+              hiddenColumns={hiddenColumns}
+              onToggleColumn={onToggleColumnVisibility}
+              onReset={onResetHiddenColumns}
+              align="right"
+            />
+          )}
 
           <span className="mx-1 hidden h-5 w-px bg-[var(--color-border-muted)] sm:block" />
           <Link to="/browser/edit/new" className="shrink-0">

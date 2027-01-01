@@ -71,6 +71,7 @@ function ProfileWindowMarkerCode({ code }: { code: string }) {
 interface BrowserProfilesPanelProps {
   loading: boolean
   viewMode: BrowserViewMode
+  hiddenColumns?: string[]
   profiles: BrowserProfile[]
   proxies: BrowserProxy[]
   virtualGroups: BrowserProxyVirtualGroup[]
@@ -589,6 +590,7 @@ function BrowserProfileCard({
 export function BrowserProfilesPanel({
   loading,
   viewMode,
+  hiddenColumns = [],
   profiles,
   proxies,
   virtualGroups,
@@ -772,6 +774,9 @@ export function BrowserProfilesPanel({
     },
   ]
 
+  const hiddenColumnSet = useMemo(() => new Set(hiddenColumns), [hiddenColumns])
+  const visibleColumns = columns.filter((col) => !hiddenColumnSet.has(col.key))
+
   return (
     <Card padding="none">
       {loading ? (
@@ -780,7 +785,7 @@ export function BrowserProfilesPanel({
         <div className="flex items-center justify-center py-10 text-sm text-[var(--color-text-muted)]">暂无数据</div>
       ) : viewMode === 'table' ? (
         <Table
-          columns={columns}
+          columns={visibleColumns}
           data={profiles}
           rowKey="profileId"
           maxHeight="none"

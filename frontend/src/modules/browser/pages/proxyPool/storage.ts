@@ -202,6 +202,37 @@ export function writeProxyPoolColumnWidths(widths: Record<string, number>) {
   }
 }
 
+// 代理池表格隐藏列偏好（持久化用户取消勾选的列 key）
+const PROXY_POOL_HIDDEN_COLUMNS_KEY = 'browser:proxyPool:hiddenColumns:v1'
+
+export function readProxyPoolHiddenColumns(): string[] {
+  try {
+    const raw = localStorage.getItem(PROXY_POOL_HIDDEN_COLUMNS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return Array.from(
+      new Set(
+        parsed
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean),
+      ),
+    )
+  } catch {
+    return []
+  }
+}
+
+export function writeProxyPoolHiddenColumns(hiddenKeys: string[]) {
+  try {
+    const cleaned = Array.from(new Set(hiddenKeys.map((item) => item.trim()).filter(Boolean)))
+    localStorage.setItem(PROXY_POOL_HIDDEN_COLUMNS_KEY, JSON.stringify(cleaned))
+  } catch {
+    // ignore write failures
+  }
+}
+
 // 独立本地代理端口偏好：按代理节点 proxyId 独立记住是否使用固定端口与上次实际使用的端口号
 const PROXY_STANDALONE_PORT_PREF_MAP_KEY = 'browser:proxyPool:standalonePortPrefByProxy:v1'
 

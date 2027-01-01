@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// DefaultFallbackIPProbeURLs 与 Moltskin 的多渠道探测链保持一致：
-// 当主 IP 健康接口（如 my.ippure.com）不可达时，按顺序通过同一代理通道回退。
+// DefaultFallbackIPProbeURLs 多渠道探测链：
+// 优先使用返回 connection.type（hosting/isp/business）的接口，再依次回退。
 var DefaultFallbackIPProbeURLs = []string{
-	"https://ipinfo.io/json",
-	"https://ip.decodo.com/json?provider=IPinfo",
 	"https://ipwho.is/",
+	"https://ip.decodo.com/json?provider=IPinfo",
+	"https://ipinfo.io/json",
 	"https://ipwhois.app/json/",
 	"https://api64.ipify.org?format=json",
 	"https://checkip.amazonaws.com",
@@ -38,6 +38,10 @@ var datacenterKeywords = []string{
 	"cloudflare", "packethub", "cdn77", "serverius", "frantech", "buyvm", "gcore",
 	"racknerd", "hostwinds", "bandwagon", "it7", "scaleway",
 	"ionos", "colocrossing", "quadranet", "multacom", "hosthatch",
+	"dmit", "xtom", "misaka", "netcup", "clawcloud", "akari", "rackspace", "softlayer",
+	"ikuuu", "nearoute", "kidc",
+	"datacenter", "data center", "hosting", "cloud", "vps", "colocation", "idc",
+	"proxy", "vpn", "cdn",
 }
 
 var residentialISPKeywords = []string{
@@ -61,11 +65,12 @@ var ipTypeLabels = map[string]string{
 	"mobile":          "移动蜂窝 / 4G·5G",
 	"residential":     "原生家宽 / 住宅",
 	"residential_isp": "本土宽带 / ISP",
+	"business":        "商宽 / 企业专线",
 	"datacenter":      "机房 / 云服务器",
 	"unknown":         "待识别网络类型",
 }
 
-// IPPurityAssessment 移植自 Moltskin 的启发式 IP 纯净度评估结果。
+// IPPurityAssessment 启发式 IP 纯净度评估结果。
 type IPPurityAssessment struct {
 	IPType        string `json:"ipType"`
 	IPTypeLabel   string `json:"ipTypeLabel"`
@@ -85,6 +90,8 @@ type ExitIPInfo struct {
 	City           string
 	Timezone       string
 	AsOrganization string
+	ISP            string
+	ConnectionType string
 	IsHosting      *bool
 	IsProxy        *bool
 	IsMobile       *bool
@@ -92,7 +99,8 @@ type ExitIPInfo struct {
 	Raw            map[string]interface{}
 }
 
-// ClassifyIPOrg 根据 ASN/ISP 组织名称识别 IP 网络类型（与 Moltskin 口径一致）。
+// ClassifyIPOrg 根据 ASN/ISP 组织名称识别 IP 网络类型。
+// 未命中明确家宽/移动/机房特征时保守返回 unknown，避免将小众机房误判为高纯净家宽。
 func ClassifyIPOrg(org string) (string, string) {
 	clean := strings.TrimSpace(org)
 	if clean == "" {
@@ -114,12 +122,35 @@ func ClassifyIPOrg(org string) (string, string) {
 			return "residential", ipTypeLabels["residential"]
 		}
 	}
-	return "residential_isp", ipTypeLabels["residential_isp"]
+	return "unknown", ipTypeLabels["unknown"]
 }
 
-// EvaluateIPPurity 根据组织名、网络标志位和延迟计算 0-100 纯净度评分及标签（移植自 Moltskin）。
+// EvaluateIPPurity 根据组织名、网络标志位和延迟计算 0-100 纯净度评分及标签。
 func EvaluateIPPurity(org string, isHosting *bool, isProxy *bool, isMobile *bool, latencyMs int64) IPPurityAssessment {
-	ipType, _ := ClassifyIPOrg(org)
+	return evaluateIPPurityWithContext(org, "", "", isHosting, isProxy, isMobile, latencyMs)
+}
+
+func evaluateIPPurityWithContext(org string, isp string, connType string, isHosting *bool, isProxy *bool, isMobile *bool, latencyMs int64) IPPurityAssessment {
+	combinedOrg := strings.TrimSpace(strings.Join([]string{org, isp}, " "))
+	ipType, _ := ClassifyIPOrg(combinedOrg)
+
+	switch strings.ToLower(strings.TrimSpace(connType)) {
+	case "hosting", "datacenter":
+		ipType = "datacenter"
+	case "mobile", "cellular":
+		if ipType != "datacenter" {
+			ipType = "mobile"
+		}
+	case "business", "corporate", "education":
+		if ipType != "datacenter" {
+			ipType = "business"
+		}
+	case "isp":
+		if ipType == "unknown" {
+			ipType = "residential_isp"
+		}
+	}
+
 	if isHosting != nil && *isHosting {
 		ipType = "datacenter"
 	} else if isMobile != nil && *isMobile && ipType != "datacenter" {
@@ -134,10 +165,12 @@ func EvaluateIPPurity(org string, isHosting *bool, isProxy *bool, isMobile *bool
 		score = 92
 	case "residential_isp":
 		score = 84
+	case "business":
+		score = 58
 	case "datacenter":
 		score = 34
 	default:
-		score = 62
+		score = 58
 	}
 
 	if isProxy != nil && *isProxy {
@@ -230,10 +263,27 @@ func ParseMultiChannelProbeBody(body []byte) (*ExitIPInfo, error) {
 			City:           city,
 			Timezone:       timezone,
 			AsOrganization: org,
+			ISP:            extractProbeISP(payload),
+			ConnectionType: extractProbeConnectionType(payload),
 			IsHosting:      extractOptionalBool(payload, "hosting"),
 			IsProxy:        extractOptionalBool(payload, "proxy"),
 			IsMobile:       extractOptionalBool(payload, "mobile"),
 			Raw:            payload,
+		}
+		// 兼容 ipwho.is 的 connection.type（hosting / isp / business / mobile）
+		if info.IsHosting == nil {
+			switch strings.ToLower(info.ConnectionType) {
+			case "hosting", "datacenter":
+				v := true
+				info.IsHosting = &v
+			}
+		}
+		if info.IsMobile == nil {
+			switch strings.ToLower(info.ConnectionType) {
+			case "mobile", "cellular":
+				v := true
+				info.IsMobile = &v
+			}
 		}
 		// 兼容 ipwho.is 的 security 子对象
 		if sec, ok := payload["security"].(map[string]interface{}); ok {
@@ -342,6 +392,30 @@ func extractProbeOrg(payload map[string]interface{}) string {
 	return ""
 }
 
+func extractProbeISP(payload map[string]interface{}) string {
+	if v := mapString(payload, "isp"); v != "" {
+		return v
+	}
+	if connObj, ok := payload["connection"].(map[string]interface{}); ok {
+		return mapString(connObj, "isp")
+	}
+	return ""
+}
+
+func extractProbeConnectionType(payload map[string]interface{}) string {
+	if connObj, ok := payload["connection"].(map[string]interface{}); ok {
+		if v := mapString(connObj, "type"); v != "" {
+			return v
+		}
+	}
+	if asnObj, ok := payload["asn"].(map[string]interface{}); ok {
+		if v := mapString(asnObj, "type"); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func extractOptionalBool(payload map[string]interface{}, key string) *bool {
 	raw, ok := payload[key]
 	if !ok || raw == nil {
@@ -405,9 +479,25 @@ func enrichIPHealthMapWithPurity(result map[string]interface{}, info *ExitIPInfo
 		if purity > 100 {
 			purity = 100
 		}
+		isRes, hasIsRes := result["isResidential"].(bool)
+		isBroadcast, _ := result["isBroadcast"].(bool)
+		if hasIsRes && !isRes {
+			purity -= 25
+			if purity > 55 {
+				purity = 55
+			}
+		}
+		if isBroadcast {
+			purity -= 10
+		}
+		if fraud >= 100 {
+			purity = 0
+		} else if purity < 5 {
+			purity = 5
+		}
 		result["purityScore"] = purity
 		ipType, label := ClassifyIPOrg(org)
-		if isRes, ok := result["isResidential"].(bool); ok {
+		if hasIsRes {
 			if isRes && ipType == "datacenter" {
 				ipType = "residential"
 				label = ipTypeLabels["residential"]
@@ -430,12 +520,15 @@ func enrichIPHealthMapWithPurity(result map[string]interface{}, info *ExitIPInfo
 	}
 
 	var isHosting, isProxy, isMobile *bool
+	var isp, connType string
 	if info != nil {
 		isHosting = info.IsHosting
 		isProxy = info.IsProxy
 		isMobile = info.IsMobile
+		isp = info.ISP
+		connType = info.ConnectionType
 	}
-	assessment := EvaluateIPPurity(org, isHosting, isProxy, isMobile, latencyMs)
+	assessment := evaluateIPPurityWithContext(org, isp, connType, isHosting, isProxy, isMobile, latencyMs)
 	result["fraudScore"] = assessment.FraudScore
 	result["purityScore"] = assessment.PurityScore
 	result["isResidential"] = assessment.IsResidential

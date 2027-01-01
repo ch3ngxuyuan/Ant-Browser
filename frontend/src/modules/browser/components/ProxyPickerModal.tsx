@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Search, Wifi, X } from 'lucide-react'
+import { Loader2, Plus, Search, ShieldCheck, Wifi, X } from 'lucide-react'
 import { ConfirmModal, toast } from '../../../shared/components'
-import type { BrowserProxy, BrowserProxyVirtualGroup } from '../types'
-import { fetchBrowserProxies, fetchBrowserProxyGroups, fetchBrowserProxyVirtualGroups, saveBrowserProxies } from '../api'
+import { EventsOn } from '../../../wailsjs/runtime/runtime'
+import type { BrowserProxy, BrowserProxyVirtualGroup, ProxyIPHealthResult } from '../types'
+import { browserProxyBatchCheckIPHealth, browserProxyCheckIPHealth, fetchBrowserProxies, fetchBrowserProxyGroups, fetchBrowserProxyVirtualGroups, saveBrowserProxies } from '../api'
 import { useProxySpeedFreshness } from '../proxySpeedFreshness'
-import { isProxySpeedResultFresh } from '../pages/proxyPool/storage'
+import { isProxySpeedResultFresh, readIPHealthCache, writeIPHealthCache } from '../pages/proxyPool/storage'
 import { useProxySpeedStore } from '../proxySpeedStore'
 import { ensureProxySpeedListener, testProxySpeeds, testProxySpeedOnce } from '../proxySpeedService'
 import { ProxyImportModal } from './ProxyImportModal'
@@ -51,10 +52,18 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
   const [allProxies, setAllProxies] = useState<BrowserProxy[]>([])
   const [selectedGroup, setSelectedGroup] = useState<string>(ALL_GROUP)
   const [search, setSearch] = useState('')
+  const [availableOnly, setAvailableOnly] = useState(false)
+  const [minPurity, setMinPurity] = useState('')
+  const [excludeHeuristic, setExcludeHeuristic] = useState(false)
+  const [residentialOnly, setResidentialOnly] = useState(false)
+  const [nativeOnly, setNativeOnly] = useState(false)
   const [loading, setLoading] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const speedResults = useProxySpeedStore(state => state.results)
   const testingIds = useProxySpeedStore(state => state.testingIds)
+  const [ipHealthMap, setIPHealthMap] = useState<Record<string, ProxyIPHealthResult>>({})
+  const [checkingIPHealthIds, setCheckingIPHealthIds] = useState<Set<string>>(new Set())
+  const [checkingAllIPHealth, setCheckingAllIPHealth] = useState(false)
   const [editingProxy, setEditingProxy] = useState<BrowserProxy | null>(null)
   const [editName, setEditName] = useState('')
   const [editConfig, setEditConfig] = useState('')
@@ -80,6 +89,31 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
       setAllProxies(nextProxies)
       onProxyListUpdated?.(nextProxies)
       useProxySpeedStore.getState().applyBackendResults(nextProxies, (testedAt) => isProxySpeedResultFresh(testedAt))
+      setIPHealthMap(prev => {
+        const cached = readIPHealthCache()
+        const validIds = new Set(nextProxies.map(p => p.proxyId))
+        const next: Record<string, ProxyIPHealthResult> = {}
+        const mergeResult = (proxyId: string, item?: ProxyIPHealthResult) => {
+          if (!item || !validIds.has(proxyId)) return
+          const existing = next[proxyId]
+          if (!existing || (item.updatedAt || '') >= (existing.updatedAt || '')) {
+            next[proxyId] = item
+          }
+        }
+        Object.entries(cached).forEach(([proxyId, item]) => mergeResult(proxyId, item))
+        Object.entries(prev).forEach(([proxyId, item]) => mergeResult(proxyId, item))
+        nextProxies.forEach(p => {
+          const raw = (p.lastIPHealthJson || '').trim()
+          if (!raw) return
+          try {
+            const parsed = JSON.parse(raw) as ProxyIPHealthResult
+            if (parsed?.proxyId) mergeResult(p.proxyId, parsed)
+          } catch {
+            // 忽略损坏的历史 JSON
+          }
+        })
+        return next
+      })
       return nextProxies
     } finally {
       setLoading(false)
@@ -90,6 +124,11 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
     if (!open) return
     setSelectedGroup(ALL_GROUP)
     setSearch('')
+    setAvailableOnly(false)
+    setMinPurity('')
+    setExcludeHeuristic(false)
+    setResidentialOnly(false)
+    setNativeOnly(false)
     setEditingProxy(null)
     setDeleteCandidate(null)
     ensureProxySpeedListener()
@@ -153,6 +192,34 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
         (proxy.proxyConfig || '').toLowerCase().includes(query)
       )
     }
+    if (availableOnly) {
+      list = list.filter(proxy => {
+        const result = getFreshSpeedResult(proxy)
+        // 已有明确测速失败结果时一律视为不可用，不被历史 IP 健康缓存兜底放行
+        if (result && !result.ok) return false
+        if (result && result.ok && result.latencyMs >= 0) return true
+        return Boolean(ipHealthMap[proxy.proxyId]?.ok)
+      })
+    }
+    const trimmedMinPurity = minPurity.trim()
+    const parsedMinPurity = trimmedMinPurity === '' ? Number.NaN : Number(trimmedMinPurity)
+    const hasMinPurityFilter = Number.isFinite(parsedMinPurity) && parsedMinPurity > 0
+    if (hasMinPurityFilter || excludeHeuristic || residentialOnly || nativeOnly) {
+      list = list.filter(proxy => {
+        const health = ipHealthMap[proxy.proxyId]
+        if (!health || !health.ok) return false
+        if (excludeHeuristic && health.heuristic) return false
+        if (residentialOnly && !health.isResidential) return false
+        if (nativeOnly && (health.heuristic || health.isBroadcast)) return false
+        if (hasMinPurityFilter) {
+          const score = typeof health.purityScore === 'number' && Number.isFinite(health.purityScore) && health.purityScore > 0
+            ? health.purityScore
+            : Math.max(0, Math.min(100, 100 - (health.fraudScore || 0)))
+          if (score < parsedMinPurity) return false
+        }
+        return true
+      })
+    }
 
     const getSortTuple = (proxy: BrowserProxy): [number, number, string] => {
       const result = getFreshSpeedResult(proxy)
@@ -181,7 +248,7 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
         proxy,
         displayConfig: formatProxyConfigForDisplay(proxy.proxyConfig),
       }))
-  }, [selectedGroup, search, allProxies, speedResults, virtualGroupMembers, now, speedResultMaxAgeMs])
+  }, [selectedGroup, search, availableOnly, minPurity, excludeHeuristic, residentialOnly, nativeOnly, allProxies, speedResults, ipHealthMap, virtualGroupMembers, now, speedResultMaxAgeMs])
 
   const groupCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -211,11 +278,90 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
     onProxyTested?.(proxyId, result)
   }
 
+  const checkOneIPHealth = async (proxy: BrowserProxy, e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (proxy.proxyId === DIRECT_PROXY_ID || proxy.proxyConfig === 'direct://') return
+    if (checkingIPHealthIds.has(proxy.proxyId)) return
+    setCheckingIPHealthIds(prev => new Set(prev).add(proxy.proxyId))
+    try {
+      const result = await browserProxyCheckIPHealth(proxy.proxyId)
+      setIPHealthMap(prev => {
+        const next = { ...prev, [proxy.proxyId]: result }
+        writeIPHealthCache(next)
+        return next
+      })
+      if (!result.ok) {
+        toast.error(result.error || `${proxy.proxyName || proxy.proxyId} IP 健康检测失败`)
+      }
+    } catch (error: any) {
+      toast.error(error?.message || `${proxy.proxyName || proxy.proxyId} IP 健康检测失败`)
+    } finally {
+      setCheckingIPHealthIds(prev => {
+        const next = new Set(prev)
+        next.delete(proxy.proxyId)
+        return next
+      })
+    }
+  }
+
   const testAll = async () => {
     const ids = displayProxies.map(item => item.proxy.proxyId).filter(id => id !== DIRECT_PROXY_ID)
     if (ids.length === 0) return
     const results = await testProxySpeeds(ids, BATCH_TEST_CONCURRENCY)
     results.forEach(result => onProxyTested?.(result.proxyId, result))
+  }
+
+  const checkAllIPHealth = async () => {
+    const ids = displayProxies
+      .map(item => item.proxy)
+      .filter(proxy => proxy.proxyId !== DIRECT_PROXY_ID && proxy.proxyConfig !== 'direct://')
+      .map(proxy => proxy.proxyId)
+    if (ids.length === 0 || checkingAllIPHealth) return
+
+    setCheckingAllIPHealth(true)
+    const idSet = new Set(ids)
+    setCheckingIPHealthIds(prev => new Set([...Array.from(prev), ...ids]))
+
+    const off = EventsOn('proxy:iphealth:result', (data: ProxyIPHealthResult) => {
+      if (!data?.proxyId || !idSet.has(data.proxyId)) return
+      setIPHealthMap(prev => {
+        const next = { ...prev, [data.proxyId]: data }
+        writeIPHealthCache(next)
+        return next
+      })
+      setCheckingIPHealthIds(prev => {
+        const next = new Set(prev)
+        next.delete(data.proxyId)
+        return next
+      })
+    })
+
+    try {
+      const results = await browserProxyBatchCheckIPHealth(ids, 10)
+      setIPHealthMap(prev => {
+        const next = { ...prev }
+        results.forEach(result => {
+          if (result?.proxyId && idSet.has(result.proxyId)) {
+            next[result.proxyId] = result
+          }
+        })
+        writeIPHealthCache(next)
+        return next
+      })
+      const failed = results.filter(r => !r.ok).length
+      if (failed > 0) toast.info(`IP 健康检测完成：成功 ${results.length - failed}，失败 ${failed}`)
+      else toast.success(`IP 健康检测完成：共 ${results.length} 条`)
+    } catch (error: any) {
+      toast.error(error?.message || '批量 IP 健康检测失败')
+    } finally {
+      off()
+      setCheckingIPHealthIds(prev => {
+        const next = new Set(prev)
+        ids.forEach(id => next.delete(id))
+        return next
+      })
+      setCheckingAllIPHealth(false)
+    }
   }
 
   const handleImported = async (newProxies: BrowserProxy[]) => {
@@ -337,7 +483,7 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
     <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
       <div className="absolute inset-0 bg-black/50" />
       <div
-        className="relative bg-[var(--color-bg-elevated)] border border-[var(--color-border)] rounded-xl shadow-2xl w-[720px] max-h-[580px] flex flex-col"
+        className="relative bg-[var(--color-bg-elevated)] border border-[var(--color-border)] rounded-xl shadow-2xl w-[1040px] max-w-[95vw] max-h-[680px] flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--color-border)]">
@@ -386,8 +532,8 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            <div className="px-3 py-2 border-b border-[var(--color-border)] flex gap-2 items-center">
-              <div className="relative flex-1">
+            <div className="px-3 py-2 border-b border-[var(--color-border)] flex flex-wrap gap-2 items-center">
+              <div className="relative flex-1 min-w-[200px]">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--color-text-muted)]" />
                 <input
                   type="text"
@@ -397,12 +543,77 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
                   className="w-full pl-8 pr-3 py-1.5 text-sm bg-[var(--color-bg-input)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)]"
                 />
               </div>
+              <label className="shrink-0 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] cursor-pointer select-none px-1">
+                <input
+                  type="checkbox"
+                  checked={availableOnly}
+                  onChange={e => setAvailableOnly(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+                />
+                只显示可用
+              </label>
+              <label className="shrink-0 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] select-none">
+                <span className="whitespace-nowrap">纯净度 ≥</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={minPurity}
+                  onChange={e => setMinPurity(e.target.value)}
+                  placeholder="不限"
+                  className="w-16 px-2 py-1 text-xs bg-[var(--color-bg-input)] border border-[var(--color-border)] rounded-lg text-[var(--color-text-primary)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary)]"
+                />
+              </label>
+              <label
+                className="shrink-0 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] cursor-pointer select-none px-1"
+                title="仅保留主接口实测 IP 健康结果，排除多渠道启发式估算与未检测节点"
+              >
+                <input
+                  type="checkbox"
+                  checked={excludeHeuristic}
+                  onChange={e => setExcludeHeuristic(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+                />
+                排除估算
+              </label>
+              <label
+                className="shrink-0 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] cursor-pointer select-none px-1"
+                title="仅展示住宅/家宽/移动 IP，排除机房与未检测节点"
+              >
+                <input
+                  type="checkbox"
+                  checked={residentialOnly}
+                  onChange={e => setResidentialOnly(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+                />
+                仅住宅
+              </label>
+              <label
+                className="shrink-0 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] cursor-pointer select-none px-1"
+                title="仅展示主接口实测为原生 IP（非广播 IP）的节点"
+              >
+                <input
+                  type="checkbox"
+                  checked={nativeOnly}
+                  onChange={e => setNativeOnly(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-[var(--color-border-default)] accent-[var(--color-accent)] cursor-pointer"
+                />
+                仅原生
+              </label>
               <button
                 onClick={() => setImportOpen(true)}
                 className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary)] transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 导入代理
+              </button>
+              <button
+                onClick={() => void checkAllIPHealth()}
+                disabled={checkingAllIPHealth || !displayProxies.some(item => item.proxy.proxyId !== DIRECT_PROXY_ID && item.proxy.proxyConfig !== 'direct://')}
+                className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg border border-[var(--color-border)] text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] hover:border-[var(--color-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {checkingAllIPHealth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                检测IP健康
               </button>
               <button
                 onClick={testAll}
@@ -455,6 +666,8 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
                       selected={item.proxy.proxyId === currentProxyId}
                       testing={!!testingIds[item.proxy.proxyId]}
                       speedResult={speedResult}
+                      checkingIPHealth={checkingIPHealthIds.has(item.proxy.proxyId)}
+                      ipHealthResult={ipHealthMap[item.proxy.proxyId]}
                       displayConfig={item.displayConfig}
                       unavailable={unavailable}
                       onSelect={() => {
@@ -466,6 +679,7 @@ export function ProxyPickerModal({ open, currentProxyId, title = '从代理池�
                         onClose()
                       }}
                       onTest={e => testOne(item.proxy.proxyId, e)}
+                      onCheckIPHealth={e => void checkOneIPHealth(item.proxy, e)}
                       onEdit={e => handleEditClick(item.proxy, e)}
                       onDelete={e => handleDeleteClick(item.proxy, e)}
                     />

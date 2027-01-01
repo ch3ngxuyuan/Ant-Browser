@@ -1,5 +1,5 @@
-﻿import { Check, Loader2, Pencil, Trash2, Wifi } from 'lucide-react'
-import type { BrowserProxy } from '../types'
+import { Check, Loader2, Pencil, ShieldCheck, Trash2, Wifi } from 'lucide-react'
+import type { BrowserProxy, ProxyIPHealthResult } from '../types'
 import { DIRECT_PROXY_ID, type SpeedResult } from './ProxyPickerModal.helpers'
 
 export function GroupItem({ label, active, count, onClick }: { label: string; active: boolean; count: number; onClick: () => void }) {
@@ -25,13 +25,71 @@ interface ProxyRowProps {
   selected: boolean
   testing: boolean
   speedResult?: SpeedResult
+  checkingIPHealth?: boolean
+  ipHealthResult?: ProxyIPHealthResult
   displayConfig: string
   /** 测速失败的节点已降级，不允许再被选中。 */
   unavailable?: boolean
   onSelect: () => void
   onTest: (e: React.MouseEvent) => void
+  onCheckIPHealth: (e: React.MouseEvent) => void
   onEdit: (e: React.MouseEvent) => void
   onDelete: (e: React.MouseEvent) => void
+}
+
+function IPHealthBadge({ isDirect, checking, result }: { isDirect: boolean; checking?: boolean; result?: ProxyIPHealthResult }) {
+  if (isDirect) {
+    return <span className="w-[210px] shrink-0 text-right text-xs text-[var(--color-text-muted)]">不适用</span>
+  }
+  if (checking) {
+    return <span className="w-[210px] shrink-0 text-right text-xs text-[var(--color-text-muted)] animate-pulse">IP检测中...</span>
+  }
+  if (!result) {
+    return <span className="w-[210px] shrink-0 text-right text-xs text-[var(--color-text-muted)]">IP未检测</span>
+  }
+  if (!result.ok) {
+    return (
+      <span
+        className="w-[210px] shrink-0 text-right text-xs text-red-500 truncate"
+        title={result.error || 'IP健康检测失败'}
+      >
+        IP检测失败
+      </span>
+    )
+  }
+
+  const location = [result.country, result.region, result.city].filter(Boolean).join(' / ')
+  const purityScore = typeof result.purityScore === 'number' && result.purityScore > 0
+    ? result.purityScore
+    : Math.max(0, Math.min(100, 100 - (result.fraudScore || 0)))
+  const typeLabel = result.ipTypeLabel || (result.isResidential ? '住宅' : '机房')
+  const shortType = result.isResidential ? '住宅' : '机房'
+  const originLabel = result.isBroadcast ? '广播' : '原生'
+  const scoreColor = purityScore >= 80 ? 'text-green-500' : purityScore >= 50 ? 'text-yellow-500' : 'text-red-500'
+  const subText = [result.ip, location].filter(Boolean).join(' · ')
+  const tooltip = [
+    result.ip ? `出口IP: ${result.ip}` : '',
+    `综合纯净度: ${purityScore} (fraud ${result.fraudScore})`,
+    `属性: ${typeLabel}`,
+    !result.heuristic ? `IP来源: ${result.isBroadcast ? '广播IP' : '原生IP'}` : '',
+    result.usageLabel ? `使用特征: ${result.usageLabel}` : '',
+    location ? `归属地: ${location}` : '',
+    result.asOrganization ? `ISP: ${result.asOrganization}` : '',
+    result.heuristic ? '来源: 多渠道启发式估算（仅供参考）' : `来源: ${result.source || 'ip_health'}`,
+  ].filter(Boolean).join('\n')
+
+  return (
+    <div className="w-[210px] shrink-0 text-right leading-4 min-w-0" title={tooltip}>
+      <div className={`text-xs font-medium truncate ${scoreColor}`}>
+        {result.heuristic ? `估算 ${purityScore} · ${typeLabel}` : `纯净度 ${purityScore} · ${shortType}·${originLabel}`}
+      </div>
+      {subText && (
+        <div className="text-[11px] text-[var(--color-text-muted)] truncate">
+          {subText}
+        </div>
+      )}
+    </div>
+  )
 }
 
 function SpeedBadge({ testing, result }: { testing: boolean; result?: SpeedResult }) {
@@ -44,7 +102,7 @@ function SpeedBadge({ testing, result }: { testing: boolean; result?: SpeedResul
   return <span className={`text-xs font-medium shrink-0 whitespace-nowrap ${color}`}>{result.latencyMs}ms{suffix}</span>
 }
 
-export function ProxyRow({ proxy, selected, testing, speedResult, displayConfig, unavailable, onSelect, onTest, onEdit, onDelete }: ProxyRowProps) {
+export function ProxyRow({ proxy, selected, testing, speedResult, checkingIPHealth, ipHealthResult, displayConfig, unavailable, onSelect, onTest, onCheckIPHealth, onEdit, onDelete }: ProxyRowProps) {
   const isDirect = proxy.proxyId === DIRECT_PROXY_ID
   const disableDelete = isDirect
 
@@ -64,6 +122,7 @@ export function ProxyRow({ proxy, selected, testing, speedResult, displayConfig,
           {displayConfig}
         </div>
       </div>
+      <IPHealthBadge isDirect={isDirect} checking={checkingIPHealth} result={ipHealthResult} />
       <SpeedBadge testing={testing} result={speedResult} />
       <button
         onClick={onTest}
@@ -72,6 +131,14 @@ export function ProxyRow({ proxy, selected, testing, speedResult, displayConfig,
         className="shrink-0 p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 disabled:opacity-40 transition-colors"
       >
         <Wifi className="w-3.5 h-3.5" />
+      </button>
+      <button
+        onClick={onCheckIPHealth}
+        disabled={isDirect || !!checkingIPHealth}
+        title={isDirect ? '直连无需检测IP健康' : '检测IP健康'}
+        className="shrink-0 p-1 rounded text-[var(--color-text-muted)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary)]/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+      >
+        {checkingIPHealth ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
       </button>
       <button
         onClick={onEdit}
