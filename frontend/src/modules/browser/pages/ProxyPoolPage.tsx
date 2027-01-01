@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConfirmModal, toast } from '../../../shared/components'
 import type { SortOrder } from '../../../shared/components/Table'
-import type { BrowserProxy, BrowserProxyVirtualGroup, ProxyIPHealthResult, ProxyMissingCleanupResult } from '../types'
-import { cleanupMissingProxies, fetchBrowserProxies, fetchBrowserProxyGroups, fetchBrowserProxyVirtualGroups, saveBrowserProxies, updateProxySourceConfig } from '../api'
+import type { BrowserProxy, BrowserProxyVirtualGroup, ProxyIPHealthResult, ProxyMissingCleanupResult, StandaloneProxyBridgeResult } from '../types'
+import { cleanupMissingProxies, fetchBrowserProxies, fetchBrowserProxyGroups, fetchBrowserProxyVirtualGroups, listStandaloneProxyBridges, saveBrowserProxies, startStandaloneProxyBridge, stopStandaloneProxyBridge, updateProxySourceConfig } from '../api'
 import {
   buildChainImportCandidate,
   buildDirectImportCandidate,
@@ -24,6 +24,7 @@ import {
   ProxyPoolIPHealthDetailModal,
   ProxyPoolImportModal,
   ProxyPoolPreviewModal,
+  ProxyPoolStandaloneModal,
   type ProxyEditFormValue,
 } from './proxyPool/ProxyPoolModals'
 import { MieruKernelBanner } from './proxyPool/MieruKernelBanner'
@@ -43,6 +44,7 @@ import { useProxyCheckSettingsModal } from './proxyPool/useProxyCheckSettingsMod
 import { useProxyDeleteFlow } from './proxyPool/useProxyDeleteFlow'
 import { useProxyCoreDownload } from './proxyPool/useProxyCoreDownload'
 import { useProxyPoolFilter } from './proxyPool/useProxyPoolFilter'
+import { writeStandalonePortPreference } from './proxyPool/storage'
 
 export function ProxyPoolPage() {
   const navigate = useNavigate()
@@ -170,6 +172,7 @@ export function ProxyPoolPage() {
     latencyMap,
     latencyEngineMap,
     latencyErrorMap,
+    exitInfoMap,
     testingAll,
     ipHealthMap,
     checkingIPHealthIds,
@@ -206,6 +209,20 @@ export function ProxyPoolPage() {
         Object.entries(prev).forEach(([proxyId, health]) => {
           if (validIds.has(proxyId)) next[proxyId] = health
         })
+        finalList.forEach(p => {
+          const raw = (p.lastIPHealthJson || '').trim()
+          if (!raw) return
+          try {
+            const parsed = JSON.parse(raw) as ProxyIPHealthResult
+            if (!parsed || !parsed.proxyId) return
+            const existing = next[p.proxyId]
+            if (!existing || ((parsed.updatedAt || '') > (existing.updatedAt || ''))) {
+              next[p.proxyId] = parsed
+            }
+          } catch {
+            // 忽略损坏的历史 JSON
+          }
+        })
         return next
       })
     } catch (error: any) {
@@ -214,6 +231,103 @@ export function ProxyPoolPage() {
       setLoading(false)
     }
   }, [setIPHealthMap])
+
+  // 独立本地 SOCKS5 代理状态管理（无需启动浏览器）
+  const [standaloneMap, setStandaloneMap] = useState<Record<string, StandaloneProxyBridgeResult>>({})
+  const [startingStandaloneIds, setStartingStandaloneIds] = useState<Set<string>>(new Set())
+  const [stoppingStandaloneIds, setStoppingStandaloneIds] = useState<Set<string>>(new Set())
+  const [standaloneModalProxy, setStandaloneModalProxy] = useState<ProxyDisplayInfo | null>(null)
+  const [standaloneModalResult, setStandaloneModalResult] = useState<StandaloneProxyBridgeResult | null>(null)
+  const [standaloneModalError, setStandaloneModalError] = useState('')
+
+  // 读取当前已启动的本地代理桥接列表
+  const loadStandaloneBridges = useCallback(async () => {
+    try {
+      const list = await listStandaloneProxyBridges()
+      const map: Record<string, StandaloneProxyBridgeResult> = {}
+      list.forEach((item) => {
+        if (item.ok && item.proxyId) {
+          map[item.proxyId] = item
+        }
+      })
+      setStandaloneMap(map)
+    } catch {
+      // 容错处理
+    }
+  }, [])
+
+  // 点击“开启本地代理”时先弹出提示框，供用户确认并选择固定端口后再开启
+  const handleOpenStandaloneModal = useCallback((record: ProxyDisplayInfo) => {
+    const existing = standaloneMap[record.proxyId]
+    if (existing) {
+      setStandaloneModalProxy(null)
+      setStandaloneModalResult(existing)
+      setStandaloneModalError('')
+      return
+    }
+    setStandaloneModalResult(null)
+    setStandaloneModalError('')
+    setStandaloneModalProxy(record)
+  }, [standaloneMap])
+
+  // 在提示框内点击“开启本地代理”后正式启动桥接
+  const handleStartStandalone = useCallback(async (record: ProxyDisplayInfo, localPort: number, useFixedPort: boolean) => {
+    const proxyId = record.proxyId
+    setStartingStandaloneIds((prev) => new Set(prev).add(proxyId))
+    setStandaloneModalError('')
+    try {
+      const res = await startStandaloneProxyBridge(proxyId, useFixedPort ? localPort : 0)
+      if (res.ok) {
+        writeStandalonePortPreference(proxyId, {
+          useFixedPort,
+          lastPort: res.port || (useFixedPort ? localPort : null),
+        })
+        setStandaloneMap((prev) => ({ ...prev, [proxyId]: res }))
+        setStandaloneModalProxy(null)
+        setStandaloneModalResult(res)
+        toast.success(`已在本地开启 SOCKS5 代理：127.0.0.1:${res.port}`)
+      } else {
+        const msg = res.error || '未知错误'
+        setStandaloneModalError(msg)
+        toast.error(`开启本地代理失败：${msg}`)
+      }
+    } catch (err: any) {
+      const msg = err?.message || String(err)
+      setStandaloneModalError(msg)
+      toast.error(`开启本地代理失败：${msg}`)
+    } finally {
+      setStartingStandaloneIds((prev) => {
+        const next = new Set(prev)
+        next.delete(proxyId)
+        return next
+      })
+    }
+  }, [])
+
+  // 停止本地代理桥接
+  const handleStopStandalone = useCallback(async (proxyId: string) => {
+    setStoppingStandaloneIds((prev) => new Set(prev).add(proxyId))
+    try {
+      await stopStandaloneProxyBridge(proxyId)
+      setStandaloneMap((prev) => {
+        const next = { ...prev }
+        delete next[proxyId]
+        return next
+      })
+      if (standaloneModalResult?.proxyId === proxyId) {
+        setStandaloneModalResult(null)
+      }
+      toast.success('已停止本地代理并释放端口')
+    } catch (err: any) {
+      toast.error(`停止本地代理失败：${err?.message || String(err)}`)
+    } finally {
+      setStoppingStandaloneIds((prev) => {
+        const next = new Set(prev)
+        next.delete(proxyId)
+        return next
+      })
+    }
+  }, [standaloneModalResult])
 
   const handleSaveCheckSettings = async () => {
     const saved = await saveCheckSettings()
@@ -224,7 +338,8 @@ export function ProxyPoolPage() {
   useEffect(() => {
     void loadProxies()
     void loadBrowserSettings()
-  }, [loadProxies, loadBrowserSettings])
+    void loadStandaloneBridges()
+  }, [loadProxies, loadBrowserSettings, loadStandaloneBridges])
 
   const { protocolOptions, filteredList } = useProxyPoolFilter({
     displayList,
@@ -481,6 +596,7 @@ export function ProxyPoolPage() {
         filterAvailableOnly={filterAvailableOnly}
         groups={groups}
         virtualGroupOptions={virtualGroupOptions}
+        exitInfoMap={exitInfoMap}
         ipHealthMap={ipHealthMap}
         latencyMap={latencyMap}
         latencyEngineMap={latencyEngineMap}
@@ -518,6 +634,31 @@ export function ProxyPoolPage() {
         someFilteredSelected={someFilteredSelected}
         sortColumn={sortColumn}
         sortOrder={sortOrder}
+        standaloneMap={standaloneMap}
+        startingStandaloneIds={startingStandaloneIds}
+        stoppingStandaloneIds={stoppingStandaloneIds}
+        onStartStandalone={handleOpenStandaloneModal}
+        onStopStandalone={(proxyId) => void handleStopStandalone(proxyId)}
+        onShowStandaloneDetail={(result) => {
+          setStandaloneModalProxy(null)
+          setStandaloneModalError('')
+          setStandaloneModalResult(result)
+        }}
+      />
+
+      <ProxyPoolStandaloneModal
+        targetProxy={standaloneModalProxy}
+        result={standaloneModalResult}
+        starting={standaloneModalProxy ? startingStandaloneIds.has(standaloneModalProxy.proxyId) : false}
+        stopping={standaloneModalResult ? stoppingStandaloneIds.has(standaloneModalResult.proxyId) : false}
+        errorMessage={standaloneModalError}
+        onClose={() => {
+          setStandaloneModalProxy(null)
+          setStandaloneModalResult(null)
+          setStandaloneModalError('')
+        }}
+        onStart={(record, localPort, useFixedPort) => void handleStartStandalone(record, localPort, useFixedPort)}
+        onStop={(proxyId) => void handleStopStandalone(proxyId)}
       />
 
       <ProxyVirtualGroupMembersModal

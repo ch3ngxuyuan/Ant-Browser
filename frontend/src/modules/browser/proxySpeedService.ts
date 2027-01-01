@@ -37,6 +37,11 @@ function normalizeResult(proxyId: string, result: Partial<ProxySpeedTestResult>)
     error: result.error || '',
     testedAt: result.testedAt || new Date().toISOString(),
     fingerprint: result.fingerprint,
+    exitIp: result.exitIp || undefined,
+    exitCountry: result.exitCountry || undefined,
+    exitRegion: result.exitRegion || undefined,
+    exitCity: result.exitCity || undefined,
+    exitOrg: result.exitOrg || undefined,
   }
 }
 

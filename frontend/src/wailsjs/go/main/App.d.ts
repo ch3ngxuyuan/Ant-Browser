@@ -120,6 +120,8 @@ export function BackupSelectLocalDirectory():Promise<backend.BackupSelectLocalDi
 
 export function BookmarkList():Promise<Array<config.BrowserBookmark>>;
 
+export function BookmarkOverwriteSyncToProfiles():Promise<backend.BookmarkSyncResult>;
+
 export function BookmarkReset():Promise<void>;
 
 export function BookmarkSave(arg1:Array<config.BrowserBookmark>):Promise<void>;
@@ -292,6 +294,8 @@ export function BrowserProxyListByGroup(arg1:string):Promise<Array<config.Browse
 
 export function BrowserProxyListGroups():Promise<Array<string>>;
 
+export function BrowserProxyListStandaloneBridges():Promise<Array<backend.StandaloneProxyBridgeResult>>;
+
 export function BrowserProxyProbeBrowserPage(arg1:backend.ProxyBrowserProbeRequest):Promise<backend.ProxyBrowserProbeResult>;
 
 export function BrowserProxyRefreshSource(arg1:string,arg2:string):Promise<backend.ProxySourceRefreshResult>;
@@ -299,6 +303,10 @@ export function BrowserProxyRefreshSource(arg1:string,arg2:string):Promise<backe
 export function BrowserProxyResolveLocation(arg1:string):Promise<backend.ProxyLocationResolveResult>;
 
 export function BrowserProxySetSourceIgnoredNames(arg1:string,arg2:Array<string>):Promise<void>;
+
+export function BrowserProxyStartStandaloneBridge(arg1:string,arg2:number):Promise<backend.StandaloneProxyBridgeResult>;
+
+export function BrowserProxyStopStandaloneBridge(arg1:string):Promise<boolean>;
 
 export function BrowserProxyTestSpeed(arg1:string):Promise<backend.ProxyTestResult>;
 

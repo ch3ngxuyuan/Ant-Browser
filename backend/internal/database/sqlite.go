@@ -405,6 +405,13 @@ var migrations = []migration{
 			`ALTER TABLE browser_profiles ADD COLUMN proxy_bind_error TEXT NOT NULL DEFAULT ''`,
 		},
 	},
+	{
+		version: 35,
+		desc:    "书签表添加文件夹分组字段",
+		stmts: []string{
+			`ALTER TABLE browser_bookmarks ADD COLUMN folder TEXT NOT NULL DEFAULT ''`,
+		},
+	},
 	// ── 新版本在此追加，格式：
 	// {
 	//     version: 4,

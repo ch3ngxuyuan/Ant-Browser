@@ -1,4 +1,4 @@
-import { ReactNode } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { ArrowUp, ArrowDown } from 'lucide-react'
 
@@ -13,6 +13,9 @@ export interface TableColumn<T> {
   key: string
   title: ReactNode
   width?: string | number
+  minWidth?: number
+  maxWidth?: number
+  resizable?: boolean
   align?: 'left' | 'center' | 'right'
   render?: (value: any, record: T, index: number) => ReactNode
   sortable?: boolean // 是否可排序
@@ -33,6 +36,22 @@ interface TableProps<T> {
   onSort?: (sorterResult: SorterResult) => void // 排序变化回调
   sortColumn?: string // 当前排序的列
   sortOrder?: SortOrder // 当前排序方式
+  onColumnResize?: (columnKey: string, width: number) => void
+  onColumnResizeReset?: (columnKey: string) => void
+}
+
+function parsePixelWidth(width?: string | number): number | null {
+  if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+    return width
+  }
+  if (typeof width === 'string') {
+    const match = width.trim().match(/^(\d+(?:\.\d+)?)px$/i)
+    if (match) {
+      const parsed = Number(match[1])
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    }
+  }
+  return null
 }
 
 export function Table<T extends Record<string, any>>({
@@ -50,7 +69,109 @@ export function Table<T extends Record<string, any>>({
   onSort,
   sortColumn,
   sortOrder,
+  onColumnResize,
+  onColumnResizeReset,
 }: TableProps<T>) {
+  const [localWidths, setLocalWidths] = useState<Record<string, number>>({})
+  const [resizingKey, setResizingKey] = useState<string | null>(null)
+  const justResizedRef = useRef(false)
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.()
+    }
+  }, [])
+
+  const hasResizableColumn = useMemo(() => columns.some((col) => col.resizable), [columns])
+
+  const getColumnWidth = (col: TableColumn<T>): string | number | undefined => {
+    if (onColumnResize) {
+      return col.width
+    }
+    if (typeof localWidths[col.key] === 'number') {
+      return `${localWidths[col.key]}px`
+    }
+    return col.width
+  }
+
+  const resolvedTableMinWidth = useMemo(() => {
+    if (tableMinWidth !== undefined) return tableMinWidth
+    if (!hasResizableColumn) return undefined
+    let total = 0
+    for (const col of columns) {
+      const width = onColumnResize ? col.width : (localWidths[col.key] ?? col.width)
+      const px = parsePixelWidth(width)
+      if (px === null) return undefined
+      total += px
+    }
+    return total > 0 ? `${Math.round(total)}px` : undefined
+  }, [columns, hasResizableColumn, localWidths, onColumnResize, tableMinWidth])
+
+  const startResize = (event: React.MouseEvent<HTMLDivElement>, col: TableColumn<T>) => {
+    event.preventDefault()
+    event.stopPropagation()
+
+    const thElement = event.currentTarget.closest('th')
+    const startX = event.clientX
+    const currentWidth = thElement?.getBoundingClientRect().width
+      ?? parsePixelWidth(getColumnWidth(col))
+      ?? 160
+    const minWidth = col.minWidth ?? 80
+    const maxWidth = col.maxWidth ?? 900
+
+    setResizingKey(col.key)
+    const prevCursor = document.body.style.cursor
+    const prevUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.round(Math.min(maxWidth, Math.max(minWidth, currentWidth + (moveEvent.clientX - startX))))
+      if (onColumnResize) {
+        onColumnResize(col.key, nextWidth)
+      } else {
+        setLocalWidths((prev) => ({ ...prev, [col.key]: nextWidth }))
+      }
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevUserSelect
+      setResizingKey(null)
+      resizeCleanupRef.current = null
+    }
+
+    const handleMouseUp = () => {
+      cleanup()
+      justResizedRef.current = true
+      window.setTimeout(() => {
+        justResizedRef.current = false
+      }, 0)
+    }
+
+    resizeCleanupRef.current = cleanup
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
+  }
+
+  const handleResetResize = (event: React.MouseEvent<HTMLDivElement>, col: TableColumn<T>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (onColumnResizeReset) {
+      onColumnResizeReset(col.key)
+    } else {
+      setLocalWidths((prev) => {
+        if (!(col.key in prev)) return prev
+        const next = { ...prev }
+        delete next[col.key]
+        return next
+      })
+    }
+  }
+
   const getRowKey = (record: T, index: number): string => {
     if (typeof rowKey === 'function') {
       return rowKey(record)
@@ -70,6 +191,7 @@ export function Table<T extends Record<string, any>>({
   }
 
   const handleSortClick = (column: TableColumn<T>) => {
+    if (justResizedRef.current) return
     if (!column.sortable || !onSort) return;
 
     let newOrder: SortOrder;
@@ -102,6 +224,8 @@ export function Table<T extends Record<string, any>>({
     );
   };
 
+  const effectiveTableLayout = hasResizableColumn ? 'fixed' : tableLayout
+
   return (
     <div
       className={clsx(
@@ -111,7 +235,21 @@ export function Table<T extends Record<string, any>>({
       )}
       style={{ maxHeight }}
     >
-      <table className="min-w-full" style={{ minWidth: tableMinWidth, tableLayout }}>
+      <table
+        className="min-w-full"
+        style={{
+          minWidth: resolvedTableMinWidth,
+          width: hasResizableColumn && resolvedTableMinWidth ? resolvedTableMinWidth : undefined,
+          tableLayout: effectiveTableLayout,
+        }}
+      >
+        {hasResizableColumn && (
+          <colgroup>
+            {columns.map((col) => (
+              <col key={col.key} style={{ width: getColumnWidth(col) }} />
+            ))}
+          </colgroup>
+        )}
         <thead className={clsx(stickyHeader && maxHeight !== 'none' && 'sticky top-0 z-10')}>
           <tr>
             {columns.map((col) => (
@@ -119,18 +257,39 @@ export function Table<T extends Record<string, any>>({
                 key={col.key}
                 className={clsx(
                   'whitespace-nowrap px-4 py-3 text-xs font-semibold text-[var(--color-text-muted)] uppercase tracking-wider bg-[var(--color-bg-muted)]',
+                  col.resizable && 'relative select-none',
                   col.align === 'center' && 'text-center',
                   col.align === 'right' && 'text-right',
                   !col.align && 'text-left',
                   col.sortable && 'cursor-pointer group hover:text-[var(--color-text-primary)]'
                 )}
-                style={{ width: col.width }}
+                style={{ width: getColumnWidth(col) }}
                 onClick={() => col.sortable && handleSortClick(col)}
               >
-                <span className="flex items-center">
+                <span className="flex items-center overflow-hidden">
                   {col.title}
                   {renderSortIcon(col)}
                 </span>
+                {col.resizable && (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    title="拖动调整列宽，双击恢复默认"
+                    onMouseDown={(event) => startResize(event, col)}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => handleResetResize(event, col)}
+                    className="absolute top-0 right-0 bottom-0 w-2 cursor-col-resize flex items-center justify-center group/resize z-10"
+                  >
+                    <span
+                      className={clsx(
+                        'w-[2px] h-4 rounded-full transition-colors',
+                        resizingKey === col.key
+                          ? 'bg-[var(--color-accent)]'
+                          : 'bg-[var(--color-border-default)] group-hover/resize:bg-[var(--color-accent)]',
+                      )}
+                    />
+                  </div>
+                )}
               </th>
             ))}
           </tr>

@@ -20,17 +20,27 @@ type ProxyTestResult struct {
 	Error         string `json:"error"`
 	Fingerprint   string `json:"fingerprint"`
 	TestedAt      string `json:"testedAt"`
+	ExitIP        string `json:"exitIp,omitempty"`
+	ExitCountry   string `json:"exitCountry,omitempty"`
+	ExitRegion    string `json:"exitRegion,omitempty"`
+	ExitCity      string `json:"exitCity,omitempty"`
+	ExitOrg       string `json:"exitOrg,omitempty"`
 	fingerprint   string
 	connectorType string
 }
 
 func buildProxyTestResult(result proxy.TestResult) ProxyTestResult {
 	return ProxyTestResult{
-		ProxyId:   result.ProxyId,
-		Ok:        result.Ok,
-		LatencyMs: result.LatencyMs,
-		Engine:    result.Engine,
-		Error:     result.Error,
+		ProxyId:     result.ProxyId,
+		Ok:          result.Ok,
+		LatencyMs:   result.LatencyMs,
+		Engine:      result.Engine,
+		Error:       result.Error,
+		ExitIP:      result.ExitIP,
+		ExitCountry: result.ExitCountry,
+		ExitRegion:  result.ExitRegion,
+		ExitCity:    result.ExitCity,
+		ExitOrg:     result.ExitOrg,
 	}
 }
 
@@ -64,7 +74,7 @@ type ProxyBridgeWarmupResult struct {
 	Error     string `json:"error"`
 }
 
-// ProxyIPHealthResult 代理出口 IP 健康信息（透传第三方接口结果）
+// ProxyIPHealthResult 代理出口 IP 健康信息（支持第三方接口结果与多渠道纯净度回退评估）
 type ProxyIPHealthResult struct {
 	ProxyId        string                 `json:"proxyId"`
 	Ok             bool                   `json:"ok"`
@@ -72,6 +82,11 @@ type ProxyIPHealthResult struct {
 	Error          string                 `json:"error"`
 	IP             string                 `json:"ip"`
 	FraudScore     int64                  `json:"fraudScore"`
+	PurityScore    int64                  `json:"purityScore,omitempty"`
+	IPType         string                 `json:"ipType,omitempty"`
+	IPTypeLabel    string                 `json:"ipTypeLabel,omitempty"`
+	UsageLabel     string                 `json:"usageLabel,omitempty"`
+	Heuristic      bool                   `json:"heuristic,omitempty"`
 	IsResidential  bool                   `json:"isResidential"`
 	IsBroadcast    bool                   `json:"isBroadcast"`
 	Country        string                 `json:"country"`

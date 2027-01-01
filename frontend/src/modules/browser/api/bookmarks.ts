@@ -51,3 +51,18 @@ export async function syncBookmarksToProfiles(): Promise<BookmarkSyncResult> {
     failedList: [],
   }
 }
+
+export async function overwriteSyncBookmarksToProfiles(): Promise<BookmarkSyncResult> {
+  const bindings: any = await getBindings()
+  if (bindings?.BookmarkOverwriteSyncToProfiles) {
+    return await bindings.BookmarkOverwriteSyncToProfiles()
+  }
+  return {
+    total: 0,
+    synced: 0,
+    skipped: 0,
+    failed: 0,
+    skippedList: [],
+    failedList: [],
+  }
+}

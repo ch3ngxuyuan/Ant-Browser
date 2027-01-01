@@ -23,6 +23,23 @@ function resolveErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+export interface ProxyExitDisplayInfo {
+  ip: string
+  location: string
+}
+
+function formatExitLocation(country?: string, region?: string, city?: string): string {
+  const parts: string[] = []
+  for (const raw of [country, region, city]) {
+    const item = (raw || '').trim()
+    if (!item) continue
+    if (!parts.some((existing) => existing.toLowerCase() === item.toLowerCase())) {
+      parts.push(item)
+    }
+  }
+  return parts.join(' / ')
+}
+
 // 测速结果统一存放在 useProxySpeedStore（全局唯一），本 hook 只负责展示派生与批量操作编排。
 export function useProxyChecks({ proxies }: UseProxyChecksOptions) {
   const [testingAll, setTestingAll] = useState(false)
@@ -49,6 +66,30 @@ export function useProxyChecks({ proxies }: UseProxyChecksOptions) {
     Object.keys(testingIds).forEach((proxyId) => { latency[proxyId] = -1 })
     return { latencyMap: latency, latencyEngineMap: engine, latencyErrorMap: error }
   }, [speedResults, testingIds])
+
+  const exitInfoMap = useMemo<Record<string, ProxyExitDisplayInfo>>(() => {
+    const map: Record<string, ProxyExitDisplayInfo> = {}
+    Object.entries(speedResults).forEach(([proxyId, result]) => {
+      if (!result.ok) return
+      const ip = (result.exitIp || '').trim()
+      const location = formatExitLocation(result.exitCountry, result.exitRegion, result.exitCity)
+      if (ip || location) {
+        map[proxyId] = { ip, location }
+      }
+    })
+    Object.entries(ipHealthMap).forEach(([proxyId, health]) => {
+      if (!health?.ok) return
+      const ip = (health.ip || '').trim()
+      const location = formatExitLocation(health.country, health.region, health.city)
+      if (ip || location) {
+        map[proxyId] = {
+          ip: ip || map[proxyId]?.ip || '',
+          location: location || map[proxyId]?.location || '',
+        }
+      }
+    })
+    return map
+  }, [speedResults, ipHealthMap])
 
   useEffect(() => {
     const store = useProxySpeedStore.getState()
@@ -243,6 +284,7 @@ export function useProxyChecks({ proxies }: UseProxyChecksOptions) {
     latencyMap,
     latencyEngineMap,
     latencyErrorMap,
+    exitInfoMap,
     testingAll,
     ipHealthMap,
     checkingIPHealthIds,

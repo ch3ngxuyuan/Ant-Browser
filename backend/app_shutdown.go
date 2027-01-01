@@ -104,6 +104,7 @@ func (a *App) stopRuntimeServices() {
 			a.xrayMgr.StopAll()
 		}
 		a.clearProfileProxyBridges()
+		a.clearStandaloneProxyBridges()
 		if a.clashMgr != nil {
 			a.clashMgr.StopAll()
 		}

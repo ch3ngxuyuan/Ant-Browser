@@ -17,7 +17,24 @@ func toChromiumTime(t time.Time) string {
 	return fmt.Sprintf("%d", t.Sub(chromiumEpoch).Microseconds())
 }
 
-// EnsureDefaultBookmarks 将默认书签合并到书签栏（已存在的 URL 不重复添加）
+// NormalizeBookmarkFolder 规范化书签文件夹路径（支持单级文件夹及以 / 分隔的多级路径）
+func NormalizeBookmarkFolder(raw string) string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	if cleaned == "" {
+		return ""
+	}
+	rawParts := strings.Split(cleaned, "/")
+	parts := make([]string, 0, len(rawParts))
+	for _, part := range rawParts {
+		seg := strings.TrimSpace(part)
+		if seg != "" {
+			parts = append(parts, seg)
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// EnsureDefaultBookmarks 将默认书签合并到书签栏（已存在的 URL 不重复添加，支持文件夹分组）
 func EnsureDefaultBookmarks(userDataDir string, bookmarks []config.BrowserBookmark) error {
 	if len(bookmarks) == 0 {
 		return nil
@@ -50,27 +67,19 @@ func EnsureDefaultBookmarks(userDataDir string, bookmarks []config.BrowserBookma
 	// 计算当前最大 id，用于分配新 id
 	maxID := findMaxID(root)
 
-	// 把不存在的默认书签追加进去
+	// 把不存在的默认书签追加进去（支持按 folder 归入对应文件夹）
 	added := false
 	for _, b := range bookmarks {
-		if b.Name == "" || b.URL == "" {
+		name := strings.TrimSpace(b.Name)
+		u := strings.TrimSpace(b.URL)
+		if name == "" || u == "" {
 			continue
 		}
-		if existingURLs[b.URL] {
+		if existingURLs[u] {
 			continue
 		}
-		maxID++
-		barChildren = append(barChildren, map[string]interface{}{
-			"date_added":     now,
-			"date_last_used": "0",
-			"guid":           bookmarkGUID(b.URL),
-			"id":             fmt.Sprintf("%d", maxID),
-			"meta_info":      map[string]string{"power_bookmark_meta": ""},
-			"name":           b.Name,
-			"type":           "url",
-			"url":            b.URL,
-		})
-		existingURLs[b.URL] = true
+		barChildren = appendBookmarkToChildren(barChildren, b, now, &maxID)
+		existingURLs[u] = true
 		added = true
 	}
 
@@ -91,6 +100,122 @@ func EnsureDefaultBookmarks(userDataDir string, bookmarks []config.BrowserBookma
 		return fmt.Errorf("序列化书签失败: %w", err)
 	}
 	return os.WriteFile(bookmarksPath, out, 0644)
+}
+
+// OverwriteDefaultBookmarks 用当前默认书签配置（含文件夹分组与顺序）完全覆盖实例原有书签
+func OverwriteDefaultBookmarks(userDataDir string, bookmarks []config.BrowserBookmark) error {
+	profileDir := filepath.Join(userDataDir, "Default")
+	if err := os.MkdirAll(profileDir, 0755); err != nil {
+		return fmt.Errorf("创建 profile 目录失败: %w", err)
+	}
+
+	bookmarksPath := filepath.Join(profileDir, "Bookmarks")
+	now := toChromiumTime(time.Now())
+	root := newEmptyBookmarkRoot(now)
+
+	barChildren := make([]interface{}, 0, len(bookmarks))
+	maxID := findMaxID(root)
+	seenURLs := make(map[string]bool, len(bookmarks))
+
+	for _, b := range bookmarks {
+		name := strings.TrimSpace(b.Name)
+		u := strings.TrimSpace(b.URL)
+		if name == "" || u == "" {
+			continue
+		}
+		if seenURLs[u] {
+			continue
+		}
+		barChildren = appendBookmarkToChildren(barChildren, b, now, &maxID)
+		seenURLs[u] = true
+	}
+
+	roots := root["roots"].(map[string]interface{})
+	bar := roots["bookmark_bar"].(map[string]interface{})
+	bar["children"] = barChildren
+	bar["date_modified"] = now
+	roots["bookmark_bar"] = bar
+	root["roots"] = roots
+
+	out, err := json.MarshalIndent(root, "", "   ")
+	if err != nil {
+		return fmt.Errorf("序列化书签失败: %w", err)
+	}
+	return os.WriteFile(bookmarksPath, out, 0644)
+}
+
+func appendBookmarkToChildren(children []interface{}, b config.BrowserBookmark, now string, maxID *int) []interface{} {
+	folderPath := NormalizeBookmarkFolder(b.Folder)
+	if folderPath == "" {
+		*maxID++
+		return append(children, newBookmarkURLNode(strings.TrimSpace(b.Name), strings.TrimSpace(b.URL), now, *maxID))
+	}
+	segments := strings.Split(folderPath, "/")
+	return appendBookmarkToFolderPath(children, segments, "", b, now, maxID)
+}
+
+func appendBookmarkToFolderPath(children []interface{}, segments []string, parentPath string, b config.BrowserBookmark, now string, maxID *int) []interface{} {
+	if len(segments) == 0 {
+		*maxID++
+		return append(children, newBookmarkURLNode(strings.TrimSpace(b.Name), strings.TrimSpace(b.URL), now, *maxID))
+	}
+
+	folderName := segments[0]
+	currentPath := folderName
+	if parentPath != "" {
+		currentPath = parentPath + "/" + folderName
+	}
+
+	folderIdx := -1
+	var folderNode map[string]interface{}
+	for idx, item := range children {
+		node, ok := item.(map[string]interface{})
+		if !ok || node["type"] != "folder" {
+			continue
+		}
+		existingName, _ := node["name"].(string)
+		if strings.EqualFold(strings.TrimSpace(existingName), folderName) {
+			folderIdx = idx
+			folderNode = node
+			break
+		}
+	}
+
+	if folderNode == nil {
+		*maxID++
+		folderNode = map[string]interface{}{
+			"children":       []interface{}{},
+			"date_added":     now,
+			"date_last_used": "0",
+			"date_modified":  now,
+			"guid":           bookmarkGUID("folder:" + strings.ToLower(currentPath)),
+			"id":             fmt.Sprintf("%d", *maxID),
+			"name":           folderName,
+			"type":           "folder",
+		}
+		children = append(children, folderNode)
+		folderIdx = len(children) - 1
+	}
+
+	subChildren, _ := folderNode["children"].([]interface{})
+	subChildren = appendBookmarkToFolderPath(subChildren, segments[1:], currentPath, b, now, maxID)
+	folderNode["children"] = subChildren
+	folderNode["date_modified"] = now
+	children[folderIdx] = folderNode
+	return children
+}
+
+func newBookmarkURLNode(name string, u string, now string, id int) map[string]interface{} {
+	return map[string]interface{}{
+		"date_added":     now,
+		"date_last_used": "0",
+		"guid":           bookmarkGUID(u),
+		"id":             fmt.Sprintf("%d", id),
+		"meta_info":      map[string]string{"power_bookmark_meta": ""},
+		"name":           name,
+		"type":           "url",
+		"url":            u,
+	}
 }
 
 // ReplaceBookmarkURL 将已有书签中的 oldURL 更新为 newURL，用于修复运行时动态书签地址。

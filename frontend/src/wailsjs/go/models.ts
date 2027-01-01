@@ -1567,6 +1567,34 @@ export namespace backend {
 	        this.filePath = source["filePath"];
 	    }
 	}
+	export class StandaloneProxyBridgeResult {
+	    proxyId: string;
+	    proxyName: string;
+	    ok: boolean;
+	    engine: string;
+	    socksUrl: string;
+	    host: string;
+	    port: number;
+	    error?: string;
+	    startedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new StandaloneProxyBridgeResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.proxyId = source["proxyId"];
+	        this.proxyName = source["proxyName"];
+	        this.ok = source["ok"];
+	        this.engine = source["engine"];
+	        this.socksUrl = source["socksUrl"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.error = source["error"];
+	        this.startedAt = source["startedAt"];
+	    }
+	}
 
 }
 
@@ -2103,6 +2131,7 @@ export namespace config {
 	export class BrowserBookmark {
 	    name: string;
 	    url: string;
+	    folder?: string;
 	    openOnStart: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -2113,6 +2142,7 @@ export namespace config {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
 	        this.url = source["url"];
+	        this.folder = source["folder"];
 	        this.openOnStart = source["openOnStart"];
 	    }
 	}

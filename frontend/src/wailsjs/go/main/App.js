@@ -222,6 +222,10 @@ export function BookmarkList() {
   return window['go']['main']['App']['BookmarkList']();
 }
 
+export function BookmarkOverwriteSyncToProfiles() {
+  return window['go']['main']['App']['BookmarkOverwriteSyncToProfiles']();
+}
+
 export function BookmarkReset() {
   return window['go']['main']['App']['BookmarkReset']();
 }
@@ -566,6 +570,10 @@ export function BrowserProxyListGroups() {
   return window['go']['main']['App']['BrowserProxyListGroups']();
 }
 
+export function BrowserProxyListStandaloneBridges() {
+  return window['go']['main']['App']['BrowserProxyListStandaloneBridges']();
+}
+
 export function BrowserProxyProbeBrowserPage(arg1) {
   return window['go']['main']['App']['BrowserProxyProbeBrowserPage'](arg1);
 }
@@ -580,6 +588,14 @@ export function BrowserProxyResolveLocation(arg1) {
 
 export function BrowserProxySetSourceIgnoredNames(arg1, arg2) {
   return window['go']['main']['App']['BrowserProxySetSourceIgnoredNames'](arg1, arg2);
+}
+
+export function BrowserProxyStartStandaloneBridge(arg1, arg2) {
+  return window['go']['main']['App']['BrowserProxyStartStandaloneBridge'](arg1, arg2);
+}
+
+export function BrowserProxyStopStandaloneBridge(arg1) {
+  return window['go']['main']['App']['BrowserProxyStopStandaloneBridge'](arg1);
 }
 
 export function BrowserProxyTestSpeed(arg1) {

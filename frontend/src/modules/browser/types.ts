@@ -1,4 +1,4 @@
-﻿export interface BrowserProfile {
+export interface BrowserProfile {
   profileId: string
   profileName: string
   userDataDir: string
@@ -424,6 +424,11 @@ export interface ProxyIPHealthResult {
   error: string
   ip: string
   fraudScore: number
+  purityScore?: number
+  ipType?: string
+  ipTypeLabel?: string
+  usageLabel?: string
+  heuristic?: boolean
   isResidential: boolean
   isBroadcast: boolean
   country: string
@@ -479,6 +484,19 @@ export interface ProxyBridgeWarmupResult {
   error: string
 }
 
+/** 独立启动的本地 SOCKS5 代理桥接信息（无需拉起浏览器） */
+export interface StandaloneProxyBridgeResult {
+  proxyId: string
+  proxyName: string
+  ok: boolean
+  engine: string
+  socksUrl: string
+  host: string
+  port: number
+  error?: string
+  startedAt?: string
+}
+
 export interface ProxySpeedTestResult {
   proxyId: string
   ok: boolean
@@ -487,6 +505,11 @@ export interface ProxySpeedTestResult {
   error: string
   testedAt?: string
   fingerprint?: string
+  exitIp?: string
+  exitCountry?: string
+  exitRegion?: string
+  exitCity?: string
+  exitOrg?: string
 }
 
 
@@ -576,6 +599,7 @@ export interface SnapshotInfo {
 export interface BrowserBookmark {
   name: string
   url: string
+  folder?: string
   openOnStart?: boolean
 }
 

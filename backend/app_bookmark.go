@@ -55,8 +55,9 @@ func (a *App) BookmarkSave(items []BrowserBookmark) error {
 	for _, item := range items {
 		name := strings.TrimSpace(item.Name)
 		url := strings.TrimSpace(item.URL)
+		folder := browser.NormalizeBookmarkFolder(item.Folder)
 		if name != "" && url != "" {
-			valid = append(valid, BrowserBookmark{Name: name, URL: url, OpenOnStart: item.OpenOnStart})
+			valid = append(valid, BrowserBookmark{Name: name, URL: url, Folder: folder, OpenOnStart: item.OpenOnStart})
 		}
 	}
 	valid = normalizeBookmarkList(valid)
@@ -117,6 +118,7 @@ func mergeBookmarksByURL(items []BrowserBookmark, required []BrowserBookmark) []
 	appendOne := func(item BrowserBookmark) {
 		name := strings.TrimSpace(item.Name)
 		url := strings.TrimSpace(item.URL)
+		folder := browser.NormalizeBookmarkFolder(item.Folder)
 		if name == "" || url == "" {
 			return
 		}
@@ -125,7 +127,7 @@ func mergeBookmarksByURL(items []BrowserBookmark, required []BrowserBookmark) []
 			return
 		}
 		seen[key] = struct{}{}
-		merged = append(merged, BrowserBookmark{Name: name, URL: url, OpenOnStart: item.OpenOnStart})
+		merged = append(merged, BrowserBookmark{Name: name, URL: url, Folder: folder, OpenOnStart: item.OpenOnStart})
 	}
 	for _, item := range items {
 		appendOne(item)
@@ -170,6 +172,15 @@ func normalizeBookmarkList(items []BrowserBookmark) []BrowserBookmark {
 
 // BookmarkSyncToProfiles 将当前默认书签增量同步到已有未运行实例。
 func (a *App) BookmarkSyncToProfiles() BookmarkSyncResult {
+	return a.syncBookmarksToProfiles(false)
+}
+
+// BookmarkOverwriteSyncToProfiles 将当前默认书签（含文件夹分组）一键同步并覆盖已有未运行实例的原有书签。
+func (a *App) BookmarkOverwriteSyncToProfiles() BookmarkSyncResult {
+	return a.syncBookmarksToProfiles(true)
+}
+
+func (a *App) syncBookmarksToProfiles(overwrite bool) BookmarkSyncResult {
 	result := BookmarkSyncResult{}
 	log := logger.New("Bookmark")
 	bookmarks := a.BookmarkList()
@@ -215,6 +226,20 @@ func (a *App) BookmarkSyncToProfiles() BookmarkSyncResult {
 			}
 			result.FailedList = append(result.FailedList, name)
 			log.Error("生成实例默认书签失败", logger.F("profile_id", profile.ProfileId), logger.F("error", err.Error()))
+			continue
+		}
+		if overwrite {
+			if err := browser.OverwriteDefaultBookmarks(userDataDir, runtimeBookmarks); err != nil {
+				result.Failed++
+				name := profile.ProfileName
+				if name == "" {
+					name = profile.ProfileId
+				}
+				result.FailedList = append(result.FailedList, name)
+				log.Error("覆盖同步默认书签到实例失败", logger.F("profile_id", profile.ProfileId), logger.F("error", err.Error()))
+				continue
+			}
+			result.Synced++
 			continue
 		}
 		if fingerprintBookmarkURL != "" {

@@ -172,3 +172,90 @@ export function writeSourceAlignRecord(sourceId: string, record: SourceAlignReco
     // ignore write failures
   }
 }
+
+// 代理池表格列宽偏好（用户手动拖拽后持久化）
+const PROXY_POOL_COLUMN_WIDTHS_KEY = 'browser:proxyPool:columnWidths:v1'
+
+export function readProxyPoolColumnWidths(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(PROXY_POOL_COLUMN_WIDTHS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return {}
+    const result: Record<string, number> = {}
+    Object.entries(parsed as Record<string, unknown>).forEach(([key, value]) => {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 60 && value <= 1200) {
+        result[key] = Math.round(value)
+      }
+    })
+    return result
+  } catch {
+    return {}
+  }
+}
+
+export function writeProxyPoolColumnWidths(widths: Record<string, number>) {
+  try {
+    localStorage.setItem(PROXY_POOL_COLUMN_WIDTHS_KEY, JSON.stringify(widths))
+  } catch {
+    // ignore write failures
+  }
+}
+
+// 独立本地代理端口偏好：按代理节点 proxyId 独立记住是否使用固定端口与上次实际使用的端口号
+const PROXY_STANDALONE_PORT_PREF_MAP_KEY = 'browser:proxyPool:standalonePortPrefByProxy:v1'
+
+export interface StandalonePortPreference {
+  useFixedPort: boolean
+  lastPort: number | null
+}
+
+function readStandalonePortPreferenceMap(): Record<string, StandalonePortPreference> {
+  try {
+    const raw = localStorage.getItem(PROXY_STANDALONE_PORT_PREF_MAP_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return {}
+
+    const cleaned: Record<string, StandalonePortPreference> = {}
+    Object.entries(parsed as Record<string, { useFixedPort?: unknown; lastPort?: unknown }>).forEach(([key, value]) => {
+      const normalizedKey = key.trim()
+      if (!normalizedKey || !value || typeof value !== 'object') return
+      const lastPort = typeof value.lastPort === 'number' && Number.isInteger(value.lastPort) && value.lastPort >= 1 && value.lastPort <= 65535
+        ? value.lastPort
+        : null
+      cleaned[normalizedKey] = {
+        useFixedPort: Boolean(value.useFixedPort),
+        lastPort,
+      }
+    })
+    return cleaned
+  } catch {
+    return {}
+  }
+}
+
+export function readStandalonePortPreference(proxyId: string): StandalonePortPreference {
+  const key = proxyId.trim()
+  if (!key) return { useFixedPort: false, lastPort: null }
+  const map = readStandalonePortPreferenceMap()
+  return map[key] || { useFixedPort: false, lastPort: null }
+}
+
+export function writeStandalonePortPreference(proxyId: string, pref: StandalonePortPreference) {
+  const key = proxyId.trim()
+  if (!key) return
+  try {
+    const lastPort = typeof pref.lastPort === 'number' && Number.isInteger(pref.lastPort) && pref.lastPort >= 1 && pref.lastPort <= 65535
+      ? pref.lastPort
+      : null
+    const map = readStandalonePortPreferenceMap()
+    map[key] = {
+      useFixedPort: Boolean(pref.useFixedPort),
+      lastPort,
+    }
+    localStorage.setItem(PROXY_STANDALONE_PORT_PREF_MAP_KEY, JSON.stringify(map))
+  } catch {
+    // ignore write failures
+  }
+}

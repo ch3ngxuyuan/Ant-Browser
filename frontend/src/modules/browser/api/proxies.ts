@@ -1,4 +1,4 @@
-﻿import type { BrowserProxy, ProxyBridgeWarmupResult, ProxyCoreDownloadInfoResult, ProxyCoreStatusResult, ProxyIPHealthResult, ProxyLocationResolveResult, ProxyMissingCleanupResult, ProxySourceRefreshResult, ProxySpeedTestResult, ProxyVirtualGroupHealth, ProxyVirtualGroupProbeResult, SourceAlignRecord } from '../types'
+import type { BrowserProxy, ProxyBridgeWarmupResult, ProxyCoreDownloadInfoResult, ProxyCoreStatusResult, ProxyIPHealthResult, ProxyLocationResolveResult, ProxyMissingCleanupResult, ProxySourceRefreshResult, ProxySpeedTestResult, ProxyVirtualGroupHealth, ProxyVirtualGroupProbeResult, SourceAlignRecord, StandaloneProxyBridgeResult } from '../types'
 import { getBindings, getGoApp, getMockProxies, nowISOString, setMockProxies } from './runtime'
 
 import type { BrowserProxyVirtualGroup } from '../types'
@@ -560,4 +560,72 @@ export async function browserProxyCoreOpenLocal(core: string, goos: string, goar
     return true
   }
   return false
+}
+
+/**
+ * 独立启动本地代理桥接（不启动浏览器）
+ * 后端会调用内核在本地监听一个 SOCKS5 端口，供其他外部软件连接使用
+ * 
+ * @param proxyId 代理节点 ID
+ * @param localPort 固定本地端口（0 表示自动分配）
+ * @returns 启动结果，包含本地 host、port、完整 socksUrl 等
+ */
+export async function startStandaloneProxyBridge(proxyId: string, localPort = 0): Promise<StandaloneProxyBridgeResult> {
+  const normalizedPort = Number.isInteger(localPort) && localPort > 0 ? localPort : 0
+  const bindings: any = await getBindings()
+  if (bindings?.BrowserProxyStartStandaloneBridge) {
+    return await bindings.BrowserProxyStartStandaloneBridge(proxyId, normalizedPort)
+  }
+  const goApp = getGoApp()
+  if (goApp?.BrowserProxyStartStandaloneBridge) {
+    return await goApp.BrowserProxyStartStandaloneBridge(proxyId, normalizedPort)
+  }
+  await sleep(200)
+  const mockPort = normalizedPort > 0 ? normalizedPort : 18234
+  return {
+    proxyId,
+    proxyName: '模拟代理',
+    ok: true,
+    engine: 'mock',
+    socksUrl: `socks5://127.0.0.1:${mockPort}`,
+    host: '127.0.0.1',
+    port: mockPort,
+    startedAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * 停止独立运行的本地代理桥接
+ * 
+ * @param proxyId 代理节点 ID
+ * @returns 是否成功停止
+ */
+export async function stopStandaloneProxyBridge(proxyId: string): Promise<boolean> {
+  const bindings: any = await getBindings()
+  if (bindings?.BrowserProxyStopStandaloneBridge) {
+    return await bindings.BrowserProxyStopStandaloneBridge(proxyId)
+  }
+  const goApp = getGoApp()
+  if (goApp?.BrowserProxyStopStandaloneBridge) {
+    return await goApp.BrowserProxyStopStandaloneBridge(proxyId)
+  }
+  await sleep(100)
+  return true
+}
+
+/**
+ * 查询当前所有处于运行状态的独立代理桥接列表
+ * 
+ * @returns 独立代理桥接列表
+ */
+export async function listStandaloneProxyBridges(): Promise<StandaloneProxyBridgeResult[]> {
+  const bindings: any = await getBindings()
+  if (bindings?.BrowserProxyListStandaloneBridges) {
+    return (await bindings.BrowserProxyListStandaloneBridges()) || []
+  }
+  const goApp = getGoApp()
+  if (goApp?.BrowserProxyListStandaloneBridges) {
+    return (await goApp.BrowserProxyListStandaloneBridges()) || []
+  }
+  return []
 }

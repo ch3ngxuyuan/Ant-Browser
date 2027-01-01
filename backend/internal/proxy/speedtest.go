@@ -140,7 +140,15 @@ func lightHTTPDelayTestWithConnector(
 				logger.F("status", statusCode),
 				logger.F("latency_ms", latency),
 			)
-			return TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency, Engine: engine}
+			res := TestResult{ProxyId: proxyId, Ok: true, LatencyMs: latency, Engine: engine}
+			if exitInfo, _, probeErr := probeExitIPWithClient(client, DefaultSpeedExitIPProbeURLs, 2500*time.Millisecond); probeErr == nil && exitInfo != nil {
+				res.ExitIP = exitInfo.IP
+				res.ExitCountry = exitInfo.Country
+				res.ExitRegion = exitInfo.Region
+				res.ExitCity = exitInfo.City
+				res.ExitOrg = exitInfo.AsOrganization
+			}
+			return res
 		}
 		lastErr = fmt.Errorf("HTTP %d", statusCode)
 		log.Warn("代理测速状态码不符合预期",

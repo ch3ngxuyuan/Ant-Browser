@@ -1,4 +1,4 @@
-﻿Set-StrictMode -Version Latest
+Set-StrictMode -Off
 $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -11,7 +11,12 @@ function Invoke-NativeCommand {
         [string[]]$Arguments = @()
     )
 
-    & $FilePath @Arguments
+    $targetFile = $FilePath
+    if ($FilePath -eq "npm" -and (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
+        $targetFile = "npm.cmd"
+    }
+
+    & $targetFile @Arguments
     if ($LASTEXITCODE -ne 0) {
         $argText = if ($Arguments.Count -gt 0) { " $($Arguments -join ' ')" } else { "" }
         throw "$FilePath$argText failed with exit code $LASTEXITCODE"
@@ -48,8 +53,31 @@ try {
     Write-Host ""
 
     $proxyHost = "127.0.0.1"
-    $proxyPort = "7890"
-    $useProxy = $true
+    $proxyPort = 7890
+    $useProxy = $false
+
+    if ($env:BUILD_USE_PROXY -eq "1" -or $env:BUILD_USE_PROXY -eq "true") {
+        $useProxy = $true
+    } elseif ($env:BUILD_USE_PROXY -eq "0" -or $env:BUILD_USE_PROXY -eq "false") {
+        $useProxy = $false
+    } else {
+        try {
+            $tcpClient = New-Object System.Net.Sockets.TcpClient
+            $asyncResult = $tcpClient.BeginConnect($proxyHost, $proxyPort, $null, $null)
+            $waitSuccess = $asyncResult.AsyncWaitHandle.WaitOne(300, $false)
+            if ($waitSuccess -and $tcpClient.Connected) {
+                $tcpClient.EndConnect($asyncResult)
+                $useProxy = $true
+            }
+            $tcpClient.Close()
+        } catch {
+            $useProxy = $false
+        }
+    }
+
+    if (-not $env:GOPROXY) {
+        $env:GOPROXY = "https://goproxy.cn,direct"
+    }
 
     if ($useProxy) {
         Write-Host "[0/7] Configuring proxy..."
@@ -58,12 +86,14 @@ try {
         $env:HTTPS_PROXY = $proxyValue
         $env:http_proxy = $proxyValue
         $env:https_proxy = $proxyValue
-        $env:GOPROXY = "https://goproxy.cn,direct"
 
         & npm config set proxy $proxyValue | Out-Null
         & npm config set https-proxy $proxyValue | Out-Null
 
         Write-Host "OK proxy configured: ${proxyHost}:${proxyPort}"
+        Write-Host ""
+    } else {
+        Write-Host "[0/7] Proxy disabled or ${proxyHost}:${proxyPort} unreachable, skipping proxy setup"
         Write-Host ""
     }
 
@@ -154,6 +184,8 @@ catch {
     exit 1
 }
 finally {
-    & npm config delete proxy 2>$null | Out-Null
-    & npm config delete https-proxy 2>$null | Out-Null
+    if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
+        & npm.cmd config delete proxy 2>$null | Out-Null
+        & npm.cmd config delete https-proxy 2>$null | Out-Null
+    }
 }

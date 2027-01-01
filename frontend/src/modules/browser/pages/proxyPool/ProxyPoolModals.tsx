@@ -18,6 +18,7 @@ export interface ProxyEditFormValue {
 }
 
 export { ProxyPoolImportModal } from './ProxyPoolImportModal'
+export { ProxyPoolStandaloneModal } from './ProxyPoolStandaloneModal'
 
 interface ProxyPoolPreviewModalProps {
   open: boolean

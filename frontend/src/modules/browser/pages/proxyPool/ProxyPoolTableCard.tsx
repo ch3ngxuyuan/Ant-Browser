@@ -1,12 +1,21 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { MoreHorizontal, Pencil, Wifi } from 'lucide-react'
 
 import { Button, Card, Input, Table } from '../../../../shared/components'
 import type { SortOrder, TableColumn } from '../../../../shared/components/Table'
-import type { ProxyIPHealthResult } from '../../types'
+import type { ProxyIPHealthResult, StandaloneProxyBridgeResult } from '../../types'
 
 import { BUILTIN_PROXY_IDS, isSelectableProxyDisplay, sourceHostLabel, type ProxyDisplayInfo } from './helpers'
+import { readProxyPoolColumnWidths, writeProxyPoolColumnWidths } from './storage'
 import { BrowserEditSelect } from '../../components/BrowserEditSelect'
+import type { ProxyExitDisplayInfo } from './useProxyChecks'
+
+const DEFAULT_PROXY_POOL_COLUMN_WIDTHS: Record<string, number> = {
+  proxyName: 280,
+  source: 180,
+  server: 180,
+  ipHealth: 280,
+}
 
 interface ProxyPoolTableCardProps {
   allFilteredSelected: boolean
@@ -18,6 +27,7 @@ interface ProxyPoolTableCardProps {
   filterAvailableOnly: boolean
   groups: string[]
   virtualGroupOptions: Array<{ value: string; label: string }>
+  exitInfoMap: Record<string, ProxyExitDisplayInfo>
   ipHealthMap: Record<string, ProxyIPHealthResult>
   loading: boolean
   onCheckOneIPHealth: (record: ProxyDisplayInfo) => void
@@ -47,6 +57,12 @@ interface ProxyPoolTableCardProps {
   latencyMap: Record<string, number>
   latencyEngineMap: Record<string, string>
   latencyErrorMap: Record<string, string>
+  standaloneMap: Record<string, StandaloneProxyBridgeResult>
+  startingStandaloneIds: Set<string>
+  stoppingStandaloneIds: Set<string>
+  onStartStandalone: (record: ProxyDisplayInfo) => void
+  onStopStandalone: (proxyId: string) => void
+  onShowStandaloneDetail: (result: StandaloneProxyBridgeResult) => void
 }
 
 export function ProxyPoolTableCard({
@@ -59,6 +75,7 @@ export function ProxyPoolTableCard({
   filterAvailableOnly,
   groups,
   virtualGroupOptions,
+  exitInfoMap,
   ipHealthMap,
   loading,
   onCheckOneIPHealth,
@@ -88,10 +105,39 @@ export function ProxyPoolTableCard({
   latencyMap,
   latencyEngineMap,
   latencyErrorMap,
+  standaloneMap,
+  startingStandaloneIds,
+  stoppingStandaloneIds,
+  onStartStandalone,
+  onStopStandalone,
+  onShowStandaloneDetail,
 }: ProxyPoolTableCardProps) {
   const hasActiveFilters = filterProtocol !== 'all' || !!filterKeyword || filterGroup !== 'all' || filterAvailableOnly
   const [openMoreProxyId, setOpenMoreProxyId] = useState<string | null>(null)
   const [moreMenuPlacement, setMoreMenuPlacement] = useState<'up' | 'down'>('down')
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => ({
+    ...DEFAULT_PROXY_POOL_COLUMN_WIDTHS,
+    ...readProxyPoolColumnWidths(),
+  }))
+
+  const handleColumnResize = useCallback((columnKey: string, width: number) => {
+    setColumnWidths((prev) => {
+      if (prev[columnKey] === width) return prev
+      const next = { ...prev, [columnKey]: width }
+      writeProxyPoolColumnWidths(next)
+      return next
+    })
+  }, [])
+
+  const handleColumnResizeReset = useCallback((columnKey: string) => {
+    const defaultWidth = DEFAULT_PROXY_POOL_COLUMN_WIDTHS[columnKey]
+    if (!defaultWidth) return
+    setColumnWidths((prev) => {
+      const next = { ...prev, [columnKey]: defaultWidth }
+      writeProxyPoolColumnWidths(next)
+      return next
+    })
+  }, [])
 
   useEffect(() => {
     const closeMoreMenu = () => {
@@ -164,12 +210,28 @@ export function ProxyPoolTableCard({
     }
 
     const location = [result.country, result.region, result.city].filter(Boolean).join(' / ')
+    const purityScore = typeof result.purityScore === 'number' && result.purityScore > 0
+      ? result.purityScore
+      : Math.max(0, Math.min(100, 100 - (result.fraudScore || 0)))
+    const typeLabel = result.ipTypeLabel || (result.isResidential ? '住宅' : '机房')
+    const detailLine = result.heuristic
+      ? `纯净度 ${purityScore} | ${typeLabel}${result.usageLabel ? ` | ${result.usageLabel}` : ''}`
+      : `纯净度 ${purityScore} (fraud ${result.fraudScore}) | ${typeLabel}${location ? ` | ${location}` : ''}`
+    const titleParts = [
+      result.ip ? `出口IP: ${result.ip}` : '',
+      `纯净度: ${purityScore} (fraud ${result.fraudScore})`,
+      `类型: ${typeLabel}`,
+      result.usageLabel ? `使用特征: ${result.usageLabel}` : '',
+      location ? `归属地: ${location}` : '',
+      result.asOrganization ? `ISP: ${result.asOrganization}` : '',
+      result.heuristic ? '来源: 多渠道启发式估算（仅供参考）' : `来源: ${result.source || 'ip_health'}`,
+    ].filter(Boolean).join('\n')
     return (
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 min-w-0" title={titleParts}>
         <div className="min-w-0">
           <div className="text-xs text-[var(--color-text-primary)] truncate">{result.ip || '-'}</div>
           <div className="text-[11px] text-[var(--color-text-muted)] truncate">
-            {`fraud ${result.fraudScore} | ${result.isResidential ? '住宅' : '机房'}${location ? ` | ${location}` : ''}`}
+            {detailLine}
           </div>
         </div>
         <Button size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); onOpenIPHealthDetail(record.proxyId) }}>原始</Button>
@@ -196,11 +258,27 @@ export function ProxyPoolTableCard({
     {
       key: 'proxyName',
       title: '代理名称',
-      width: '180px',
+      width: `${columnWidths.proxyName ?? DEFAULT_PROXY_POOL_COLUMN_WIDTHS.proxyName}px`,
+      minWidth: 160,
+      maxWidth: 720,
+      resizable: true,
       sortable: true,
       render: (value, record) => (
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="truncate" title={value}>{value}</span>
+          {standaloneMap[record.proxyId] && (
+            <span
+              onClick={(e) => {
+                e.stopPropagation()
+                onShowStandaloneDetail(standaloneMap[record.proxyId])
+              }}
+              className="shrink-0 px-1.5 py-0.5 text-[11px] rounded bg-green-500/10 text-green-600 font-mono font-medium cursor-pointer hover:bg-green-500/20 whitespace-nowrap flex items-center gap-1"
+              title="已在本地开启 SOCKS5 代理，点击查看/复制连接信息"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" />
+              SOCKS5:{standaloneMap[record.proxyId].port}
+            </span>
+          )}
           {record.sourceMissing && (
             <span
               className="shrink-0 px-1.5 py-0.5 text-[11px] rounded bg-red-500/10 text-red-500 whitespace-nowrap"
@@ -226,7 +304,10 @@ export function ProxyPoolTableCard({
     {
       key: 'source',
       title: '来源',
-      width: '180px',
+      width: `${columnWidths.source ?? DEFAULT_PROXY_POOL_COLUMN_WIDTHS.source}px`,
+      minWidth: 120,
+      maxWidth: 420,
+      resizable: true,
       render: (_, record) => {
         if (!record.sourceUrl) return '-'
         const host = sourceHostLabel(record.sourceUrl)
@@ -250,7 +331,44 @@ export function ProxyPoolTableCard({
       sortable: true,
       render: value => value === 'virtual' ? '\u865a\u62df' : value || '-',
     },
-    { key: 'server', title: '服务器', width: '180px', sortable: true },
+    {
+      key: 'server',
+      title: '服务器',
+      width: `${columnWidths.server ?? DEFAULT_PROXY_POOL_COLUMN_WIDTHS.server}px`,
+      minWidth: 120,
+      maxWidth: 420,
+      resizable: true,
+      sortable: true,
+      render: (value, record) => {
+        const serverText = (value || '').trim()
+        const exitInfo = record.isVirtual || record.proxyConfig === 'direct://' ? undefined : exitInfoMap[record.proxyId]
+        const exitIp = exitInfo?.ip || ''
+        const exitLocation = exitInfo?.location || ''
+        const subParts: string[] = []
+        if (exitIp && exitIp !== serverText) {
+          subParts.push(exitIp)
+        }
+        if (exitLocation) {
+          subParts.push(exitLocation)
+        }
+        const subLine = subParts.join(' · ')
+        const tooltip = [
+          serverText ? `服务器: ${serverText}` : '',
+          exitIp ? `出口IP: ${exitIp}` : '',
+          exitLocation ? `归属地: ${exitLocation}` : '',
+        ].filter(Boolean).join('\n')
+        return (
+          <div className="min-w-0 leading-5" title={tooltip}>
+            <div className="truncate">{serverText || '-'}</div>
+            {subLine && (
+              <div className="text-[11px] text-[var(--color-text-muted)] truncate">
+                {subLine}
+              </div>
+            )}
+          </div>
+        )
+      },
+    },
     { key: 'port', title: '端口', width: '80px', sortable: true, render: (value) => value || '-' },
     {
       key: 'latency',
@@ -275,7 +393,10 @@ export function ProxyPoolTableCard({
           </div>
         </div>
       ),
-      width: '280px',
+      width: `${columnWidths.ipHealth ?? DEFAULT_PROXY_POOL_COLUMN_WIDTHS.ipHealth}px`,
+      minWidth: 180,
+      maxWidth: 520,
+      resizable: true,
       render: (_, record) => renderIPHealth(record),
     },
     {
@@ -329,14 +450,61 @@ export function ProxyPoolTableCard({
                     closeMore()
                     return
                   }
-                  setMoreMenuPlacement(resolveMoreMenuPlacement(event.currentTarget, hasSource ? 132 : 96))
+                  const isStandalone = !!standaloneMap[record.proxyId]
+                  setMoreMenuPlacement(resolveMoreMenuPlacement(event.currentTarget, (hasSource ? 132 : 96) + (isStandalone ? 72 : 36)))
                   setOpenMoreProxyId(record.proxyId)
                 }}
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
               </Button>
               {moreOpen && (
-                <div className={`absolute right-0 z-30 w-28 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 shadow-lg ${moreMenuPlacement === 'up' ? 'bottom-9' : 'top-9'}`}>
+                <div className={`absolute right-0 z-30 w-32 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1 shadow-lg ${moreMenuPlacement === 'up' ? 'bottom-9' : 'top-9'}`}>
+                  {/* 独立本地代理控制 */}
+                  {standaloneMap[record.proxyId] ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="w-full justify-start text-green-600 font-medium"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          closeMore()
+                          onShowStandaloneDetail(standaloneMap[record.proxyId])
+                        }}
+                      >
+                        本地SOCKS5详情
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        className="w-full justify-start"
+                        loading={stoppingStandaloneIds.has(record.proxyId)}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          closeMore()
+                          onStopStandalone(record.proxyId)
+                        }}
+                      >
+                        停止本地代理
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="w-full justify-start"
+                      disabled={record.proxyConfig === 'direct://'}
+                      loading={startingStandaloneIds.has(record.proxyId)}
+                      title={record.proxyConfig === 'direct://' ? '直连无需开启本地代理' : '无需启动浏览器，在本地启动 SOCKS5 代理端口供外部软件连接'}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        closeMore()
+                        onStartStandalone(record)
+                      }}
+                    >
+                      开启本地代理
+                    </Button>
+                  )}
                   {hasSource && (
                     <Button
                       size="sm"
@@ -381,6 +549,8 @@ export function ProxyPoolTableCard({
     },
   ], [
     checkingIPHealthIds,
+    columnWidths,
+    exitInfoMap,
     ipHealthMap,
     latencyMap,
     latencyEngineMap,
@@ -397,6 +567,12 @@ export function ProxyPoolTableCard({
     onToggleOne,
     refreshingSourceIds,
     selectedIds,
+    standaloneMap,
+    startingStandaloneIds,
+    stoppingStandaloneIds,
+    onStartStandalone,
+    onStopStandalone,
+    onShowStandaloneDetail,
   ])
 
   return (
@@ -475,6 +651,8 @@ export function ProxyPoolTableCard({
         sortColumn={sortColumn}
         sortOrder={sortOrder}
         onSort={onSort}
+        onColumnResize={handleColumnResize}
+        onColumnResizeReset={handleColumnResizeReset}
         onRowClick={record => {
           if (record.isVirtual) onOpenVirtualGroupMembers(record)
         }}
